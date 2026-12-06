@@ -1,0 +1,50 @@
+services:
+  data-permissions:
+    image: node:24-bookworm-slim
+    user: "0:0"
+    command: ["sh", "-c", "chown -R 1000:1000 /data"]
+    restart: "no"
+    volumes:
+      - av-data:/data
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      data-permissions:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_PATH: /data/av-inventory.sqlite
+      UPLOAD_DIR: /data/uploads
+      APP_PASSWORD_FILE: /run/secrets/app_password
+      SESSION_SECRET_FILE: /run/secrets/session_secret
+    secrets:
+      - app_password
+      - session_secret
+    volumes:
+      - av-data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  av-data:
+
+secrets:
+  app_password:
+    file: ${APP_PASSWORD_FILE:?Set APP_PASSWORD_FILE in .env}
+  session_secret:
+    file: ${SESSION_SECRET_FILE:?Set SESSION_SECRET_FILE in .env}

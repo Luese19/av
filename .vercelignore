@@ -1,0 +1,15 @@
+# Vercel ignore file
+node_modules
+.git
+data
+*.sqlite
+*.log
+.env
+.env.local
+*.test.js
+test/
+src/
+compose.yaml
+Dockerfile
+docker-compose.yml
+README.md
