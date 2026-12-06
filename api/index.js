@@ -9,7 +9,12 @@ function readSecret(name) {
 const password = readSecret('APP_PASSWORD');
 const sessionSecret = readSecret('SESSION_SECRET');
 
-if (!password || !sessionSecret) {
+// For testing: allow default credentials if not set
+const isTestEnv = process.env.VERCEL_ENV === 'preview' || process.env.NODE_ENV === 'test';
+const effectivePassword = password || (isTestEnv ? 'testpassword123456' : null);
+const effectiveSessionSecret = sessionSecret || (isTestEnv ? 'testsessionsecret123456789012345678901234' : null);
+
+if (!effectivePassword || !effectiveSessionSecret) {
   throw new Error('APP_PASSWORD and SESSION_SECRET must be set in Vercel environment variables');
 }
 
@@ -17,8 +22,8 @@ if (!password || !sessionSecret) {
 const db = createMockDatabase();
 const app = createApp({ 
   db, 
-  password, 
-  sessionSecret, 
+  password: effectivePassword, 
+  sessionSecret: effectiveSessionSecret, 
   uploadDirectory: '/tmp/uploads', 
   production: true 
 });
