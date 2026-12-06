@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { createApp } from '../src/app.js';
-import { createDatabase } from '../src/database.js';
+import { createMockDatabase } from './mock-database.js';
 
 function readSecret(name) {
-  const file = process.env[`${name}_FILE`];
-  const value = file ? readFileSync(resolve(file), 'utf8') : process.env[name] || '';
+  const value = process.env[name] || '';
   return value.trim();
 }
 
@@ -16,18 +13,13 @@ if (!password || !sessionSecret) {
   throw new Error('APP_PASSWORD and SESSION_SECRET must be set in Vercel environment variables');
 }
 
-// For Vercel: use in-memory database or a compatible DB
-// NOTE: SQLite doesn't persist on Vercel's ephemeral filesystem
-// For testing, this uses a temporary file that resets on each cold start
-const databasePath = '/tmp/av-inventory.sqlite';
-const uploadDirectory = '/tmp/uploads';
-
-const db = createDatabase(databasePath);
+// Use mock database for Vercel (in-memory, no persistence)
+const db = createMockDatabase();
 const app = createApp({ 
   db, 
   password, 
   sessionSecret, 
-  uploadDirectory, 
+  uploadDirectory: '/tmp/uploads', 
   production: true 
 });
 
