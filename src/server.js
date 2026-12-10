@@ -6,8 +6,14 @@ import { createDatabase } from './database.js';
 const production = process.env.NODE_ENV === 'production';
 function readSecret(name) {
   const file = process.env[`${name}_FILE`];
-  const value = file ? readFileSync(resolve(file), 'utf8') : process.env[name] || '';
-  return value.trim();
+  if (file) {
+    try {
+      return readFileSync(resolve(file), 'utf8').trim();
+    } catch {
+      // Fall back to the plain environment variable when the secret file is absent.
+    }
+  }
+  return (process.env[name] || '').trim();
 }
 
 const password = readSecret('APP_PASSWORD');
