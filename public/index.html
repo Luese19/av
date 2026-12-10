@@ -34,8 +34,9 @@
       <nav class="main-nav" aria-label="Main navigation">
         <button class="nav-button active" data-view="events">Events</button>
         <button class="nav-button" data-view="equipment">Equipment</button>
-<button class="nav-button" data-view="events" data-history type="button">Event History</button>
+        <button class="nav-button" data-view="events" data-history type="button">Event History</button>
         <button class="nav-button" data-view="reports">Exports</button>
+        <button class="nav-button" data-view="qrgallery">QR Gallery</button>
       </nav>
       <button class="icon-button theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark theme" title="Switch to dark theme">☾</button>
       <button id="logoutButton" class="button button-quiet logout-button" type="button">Sign out</button>
@@ -45,6 +46,7 @@
       <section id="eventsView" class="view"></section>
       <section id="equipmentView" class="view" hidden></section>
       <section id="reportsView" class="view" hidden></section>
+      <section id="qrgalleryView" class="view" hidden></section>
     </main>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>

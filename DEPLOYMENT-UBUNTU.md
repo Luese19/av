@@ -390,7 +390,7 @@ curl -b cookies.txt -F "image=@test.jpg" \
   http://localhost/api/equipment
 ```
 
-### 5.4 SSL/TLS Setup (Production)
+### 5.4 SSL/TLS Setup (Production) =================================
 
 ```bash
 # Install Certbot

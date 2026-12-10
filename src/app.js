@@ -637,6 +637,26 @@ export function createApp({
     });
   });
 
+  app.get('/api/qr/gallery', (req, res) => {
+    const search = cleanText(req.query.search, 100);
+    const limit = Math.min(Number(req.query.limit) || 50, 200);
+    const offset = Number(req.query.offset) || 0;
+    const rows = db.prepare(`
+      SELECT id, name, category, image_filename
+      FROM equipment
+      WHERE archived = 0
+        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
+      ORDER BY category, name, id
+      LIMIT ? OFFSET ?
+    `).all(search, search, search, search, limit, offset);
+    const total = db.prepare(`
+      SELECT COUNT(*) AS c FROM equipment
+      WHERE archived = 0
+        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
+    `).get(search, search, search, search).c;
+    res.json({ qrGallery: rows, total, limit, offset, hasMore: offset + limit < total });
+  });
+
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
   app.use('/vendor/qrcode-generator', express.static(path.join(projectDirectory, 'node_modules/qrcode-generator/dist')));
   app.use('/vendor/jsqr', express.static(path.join(projectDirectory, 'node_modules/jsqr/dist')));
@@ -650,5 +670,10 @@ export function createApp({
     console.error(error);
     return res.status(500).json({ error: 'The request could not be completed.' });
   });
+
+    
+
+
+
   return app;
 }

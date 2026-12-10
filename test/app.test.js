@@ -226,3 +226,105 @@ test('categories, equipment serials, asset tags, and protected photos work end t
   assert.equal(bulkWithSerial.status, 400);
   await agent.delete(`/api/equipment/${item.id}`);
 });
+
+test('QR gallery requires authentication', async () => {
+  const response = await request(app).get('/api/qr/gallery');
+  assert.equal(response.status, 401);
+});
+
+test('QR gallery returns active equipment with id, name, and category', async () => {
+  const created = await agent.post('/api/equipment').send({ name: 'Gallery microphone', category: 'Audio', quantity: 1 });
+  const id = created.body[0].id;
+  try {
+    const response = await agent.get('/api/qr/gallery');
+    assert.equal(response.status, 200);
+    assert.equal(Array.isArray(response.body.qrGallery), true);
+    assert.ok(response.body.qrGallery.some((item) => item.id === id && item.name === 'Gallery microphone' && item.category === 'Audio'));
+    for (const item of response.body.qrGallery) {
+      assert.ok(item.id);
+      assert.ok(item.name);
+      assert.ok(item.category);
+      assert.equal(item.archived, undefined);
+    }
+    assert.equal(response.body.total, response.body.qrGallery.length);
+    assert.equal(response.body.hasMore, false);
+  } finally {
+    await agent.delete(`/api/equipment/${id}`);
+  }
+});
+
+test('QR gallery excludes archived equipment', async () => {
+  const active = await agent.post('/api/equipment').send({ name: 'Active gallery item', category: 'Audio', quantity: 1 });
+  const toArchive = await agent.post('/api/equipment').send({ name: 'To archive', category: 'Lighting', quantity: 1 });
+  const activeId = active.body[0].id;
+  const archiveId = toArchive.body[0].id;
+  try {
+    const event = await agent.post('/api/events').send({ name: 'Archive event', date: '2026-12-05' });
+    await agent.post(`/api/events/${event.body.id}/kit`).send({ mode: 'ids', ids: [archiveId] });
+    await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: archiveId, phase: 'pre', issue: false, note: '', condition: undefined });
+    await agent.delete(`/api/equipment/${archiveId}`);
+    const response = await agent.get('/api/qr/gallery');
+    assert.equal(response.status, 200);
+    assert.ok(response.body.qrGallery.some((item) => item.id === activeId));
+    assert.equal(response.body.qrGallery.some((item) => item.id === archiveId), false);
+  } finally {
+    await agent.delete(`/api/equipment/${activeId}`);
+  }
+});
+
+test('QR gallery search filters by id, name, and category', async () => {
+  const token = `QRS-${Date.now()}`;
+  const mic = await agent.post('/api/equipment').send({ name: `${token} microphone`, category: 'Audio', quantity: 1 });
+  const light = await agent.post('/api/equipment').send({ name: `${token} fixture`, category: 'Lighting', quantity: 1 });
+  const micId = mic.body[0].id;
+  const lightId = light.body[0].id;
+  try {
+    const byName = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token + ' microphone')}`);
+    assert.equal(byName.body.qrGallery.length, 1);
+    assert.equal(byName.body.qrGallery[0].id, micId);
+
+    const byCategory = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token)}`);
+    assert.equal(byCategory.body.qrGallery.length, 2);
+    assert.ok(byCategory.body.qrGallery.some((item) => item.id === micId));
+    assert.ok(byCategory.body.qrGallery.some((item) => item.id === lightId));
+
+    const byId = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(lightId)}`);
+    assert.equal(byId.body.qrGallery.length, 1);
+    assert.equal(byId.body.qrGallery[0].id, lightId);
+
+    const none = await agent.get('/api/qr/gallery?search=zzz-no-match-qrs');
+    assert.equal(none.body.qrGallery.length, 0);
+  } finally {
+    await agent.delete(`/api/equipment/${micId}`);
+    await agent.delete(`/api/equipment/${lightId}`);
+  }
+});
+
+test('QR gallery pagination respects limit and offset', async () => {
+  const token = `QRP-${Date.now()}`;
+  const items = [];
+  for (let i = 1; i <= 5; i++) {
+    const created = await agent.post('/api/equipment').send({ name: `${token} item ${i}`, category: 'Audio', quantity: 1 });
+    items.push(created.body[0].id);
+  }
+  try {
+    const base = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token)}`);
+    assert.equal(base.body.qrGallery.length, 5);
+
+    const first = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token)}&limit=2&offset=0`);
+    assert.equal(first.body.qrGallery.length, 2);
+    assert.equal(first.body.limit, 2);
+    assert.equal(first.body.offset, 0);
+    assert.equal(first.body.hasMore, true);
+
+    const second = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token)}&limit=2&offset=2`);
+    assert.equal(second.body.qrGallery.length, 2);
+    assert.equal(second.body.hasMore, true);
+
+    const last = await agent.get(`/api/qr/gallery?search=${encodeURIComponent(token)}&limit=2&offset=4`);
+    assert.equal(last.body.qrGallery.length, 1);
+    assert.equal(last.body.hasMore, false);
+  } finally {
+    for (const id of items) await agent.delete(`/api/equipment/${id}`);
+  }
+});

@@ -18,7 +18,9 @@ const state = {
   cameraStream: null,
   cameraFrame: null,
   cameraDetector: null,
-  repairSource: null
+  repairSource: null,
+  qrGallery: [],
+  qrGalleryFilter: ''
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -82,6 +84,7 @@ function showView(view) {
   if (view === 'events') loadEvents(state.showHistory);
   if (view === 'equipment') loadEquipment();
   if (view === 'reports') renderReports();
+  if (view === 'qrgallery') loadQRGallery();
 }
 
 async function loadEvents(completed = false) {
@@ -101,6 +104,52 @@ async function loadEquipment() {
     if (state.view === 'equipment') renderEquipment();
     if (state.currentEventId) renderEventDetail();
   } catch (error) { notify(error.message); }
+}
+
+async function loadQRGallery() {
+  try {
+    const response = await api('/api/qr/gallery');
+    state.qrGallery = response.qrGallery || response;
+    if (state.view === 'qrgallery') renderQRGallery();
+  } catch (error) { notify(error.message); }
+}
+
+function qrSvg(itemId) {
+  if (!window.qrcode) return null;
+  const qr = window.qrcode(0, 'M');
+  qr.addData(itemId);
+  qr.make();
+  return qr.createSvgTag(4, 0);
+}
+
+function renderQRGallery(filter = '') {
+  const visible = state.qrGallery
+    .filter((item) => `${item.id} ${item.name} ${item.category}`.toLowerCase().includes(filter.toLowerCase()));
+  const cards = visible.map((item) => {
+    const svg = qrSvg(item.id) || '';
+    const photo = item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" class="qr-card-photo" loading="lazy">` : '<span class="qr-card-photo">AV</span>';
+    return `<article class="qr-card">
+      <div class="qr-card-code">${svg}</div>
+      <span class="item-id">${escapeHTML(item.id)}</span>
+      <strong class="qr-card-name">${escapeHTML(item.name)}</strong>
+      <span class="qr-card-category">${escapeHTML(item.category)}</span>
+      <div class="qr-card-photo-wrap">${photo}</div>
+      <button class="qr-card-download" data-download-qr="${escapeHTML(item.id)}" type="button" title="Download ${escapeHTML(item.id)}.svg">↓ SVG</button>
+    </article>`;
+  }).join('');
+  $('#qrgalleryView').innerHTML = `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">QR Gallery / 04</p>
+        <h1>QR Codes</h1>
+        <div class="event-meta"><span><b>${visible.length}</b> of ${state.qrGallery.length} codes</span></div>
+      </div>
+      <div class="event-toolbar">
+        <input id="qrGallerySearch" type="search" value="${escapeHTML(filter)}" placeholder="Search ID, name, or category" aria-label="Search QR gallery">
+        <button class="button button-dark" data-print-qr type="button">Print all</button>
+      </div>
+    </div>
+    ${visible.length ? `<div class="qr-gallery-grid">${cards}</div>` : `<div class="empty-state"><strong>No QR codes yet.</strong><p class="muted">Add equipment on the Equipment screen to generate QR codes.</p><button class="button button-primary" data-view="equipment" type="button">Go to Equipment</button></div>`}`;
 }
 
 async function loadEventDetail(eventId) {
@@ -394,7 +443,7 @@ document.addEventListener('click', async (event) => {
   if (target.hasAttribute('data-delete-equipment')) {
     const id = target.dataset.deleteEquipment;
     if (!confirm(`Delete ${id} from active equipment? Existing event history will be retained.`)) return;
-    try { await api(`/api/equipment/${encodeURIComponent(id)}`, { method: 'DELETE' }); await loadEquipment(); notify('Equipment removed from active register.'); } catch (error) { notify(error.message); }
+    try { await api(`/api/equipment/${encodeURIComponent(id)}`, { method: 'DELETE' }); await Promise.all([loadEquipment(), loadQRGallery()]); notify('Equipment removed from active register.'); } catch (error) { notify(error.message); }
   }
   if (target.hasAttribute('data-edit-event')) {
     const event = state.eventDetail.event;
@@ -417,6 +466,23 @@ document.addEventListener('click', async (event) => {
     try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}/scans/latest?phase=${state.phase}`, { method: 'DELETE' }); await loadEventDetail(state.currentEventId); notify('Latest scan undone.'); } catch (error) { notify(error.message); }
   }
   if (target.hasAttribute('data-print-labels')) return printLabels();
+  if (target.hasAttribute('data-print-qr')) return printLabels();
+  if (target.hasAttribute('data-download-qr')) {
+    const itemId = target.dataset.downloadQr;
+    const svg = qrSvg(itemId);
+    if (!svg) return notify('QR label library did not load.');
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${itemId}.svg`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    notify(`Downloaded ${itemId}.svg`);
+    return;
+  }
   if (target.id === 'cameraButton') return startCamera();
   if (target.hasAttribute('data-close-modal')) return $('#modalDialog').close();
   if (target.hasAttribute('data-close-camera')) return stopCamera();
@@ -465,12 +531,12 @@ document.addEventListener('submit', async (event) => {
       form.reset();
       $('#equipmentQuantity').value = '1';
       $('#equipmentImageFileName').textContent = 'No image selected';
-      await loadEquipment();
+      await Promise.all([loadEquipment(), loadQRGallery()]);
       notify(`${created.length} item${created.length === 1 ? '' : 's'} added. First ID: ${created[0].id}`);
     } else if (formId === 'editEquipmentForm') {
       await api(`/api/equipment/${encodeURIComponent(data.id)}`, { method: 'PUT', body: new FormData(form) });
       $('#modalDialog').close();
-      await loadEquipment();
+      await Promise.all([loadEquipment(), loadQRGallery()]);
       notify('Equipment updated.');
     } else if (formId === 'kitForm') {
       const mode = data.mode;
@@ -509,6 +575,9 @@ document.addEventListener('input', (event) => {
     const search = $('#equipmentSearch');
     search.focus();
     search.setSelectionRange(cursor, cursor);
+  }
+  if (event.target.id === 'qrGallerySearch') {
+    return renderQRGallery(event.target.value);
   }
   if (event.target.id === 'scanIssue') $('#scanNoteWrap').hidden = !event.target.checked;
 });

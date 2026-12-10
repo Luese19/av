@@ -221,6 +221,25 @@ textarea { min-height: 78px; resize: vertical; }
 .report-item h2 { margin-bottom: 8px; font-size: 24px; }
 .report-item p { min-height: 38px; margin-bottom: 15px; color: var(--muted); font-size: 12px; }
 
+.qr-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.qr-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-top: 3px solid var(--forest); background: var(--white); text-align: left; color: var(--ink); display: flex; flex-direction: column; gap: 8px; }
+.qr-card:hover { border-top-color: var(--orange); box-shadow: var(--shadow); }
+.qr-card-code { min-height: 128px; display: grid; place-items: center; background: var(--paper); }
+.qr-card-code svg { width: 112px; height: 112px; display: block; }
+.qr-card-name { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; line-height: 1.2; }
+.qr-card-category { color: var(--muted); font-size: 10px; text-transform: uppercase; font-weight: 700; }
+.qr-card-photo-wrap { min-height: 44px; display: grid; place-items: center; background: var(--paper); color: var(--blue); font: 700 11px "Barlow Condensed", sans-serif; overflow: hidden; }
+.qr-card-photo { width: 100%; height: 100%; object-fit: cover; }
+.qr-card-photo-wrap span { width: 44px; height: 44px; display: grid; place-items: center; }
+.qr-card-download { min-height: 32px; padding: 6px 10px; font-size: 11px; font-weight: 700; margin-top: auto; }
+
+@media (max-width: 780px) {
+  .qr-gallery-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .qr-card { padding: 10px; gap: 7px; }
+  .qr-card-code { min-height: 100px; }
+  .qr-card-code svg { width: 96px; height: 96px; }
+}
+
 .modal-dialog, .camera-dialog { width: min(560px, calc(100vw - 24px)); max-height: min(88vh, 850px); padding: 0; border: 0; box-shadow: 0 20px 70px rgb(0 0 0 / 28%); }
 .modal-dialog::backdrop, .camera-dialog::backdrop { background: rgb(10 20 18 / 60%); }
 .modal-content { padding: 20px; }
