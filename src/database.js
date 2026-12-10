@@ -165,6 +165,33 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       SELECT category, MIN(created_at) FROM equipment
       WHERE TRIM(category) <> '' GROUP BY category COLLATE NOCASE;
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS scan_discrepancies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      equipment_id TEXT NOT NULL REFERENCES equipment(id),
+      phase TEXT NOT NULL CHECK (phase IN ('pre', 'post')),
+      detected_at TEXT NOT NULL,
+      resolved_at TEXT,
+      resolution_note TEXT NOT NULL DEFAULT '',
+      resolved_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS scan_discrepancies_event_phase
+      ON scan_discrepancies(event_id, phase, resolved_at);
+
+    CREATE TABLE IF NOT EXISTS alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT REFERENCES events(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      acknowledged_at TEXT,
+      acknowledged_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS alerts_event_created
+      ON alerts(event_id, created_at DESC);
+  `);
   return db;
 }
 

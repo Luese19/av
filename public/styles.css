@@ -329,3 +329,25 @@ textarea { min-height: 78px; resize: vertical; }
   #printArea { display: block !important; }
   .print-sheet { grid-template-columns: repeat(3, 1fr); }
 }
+
+
+.print-event { font-family: "Segoe UI", Arial, sans-serif; color: #111; }
+.print-event .print-header { border-bottom: 3px solid #1f6feb; padding-bottom: 8px; margin-bottom: 12px; }
+.print-event .print-brand { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #1f6feb; font-weight: 700; }
+.print-event h1 { margin: 4px 0; font-size: 24px; }
+.print-event .print-meta { margin: 0; font-size: 12px; color: #444; }
+.print-event .print-summary { display: flex; gap: 24px; margin: 12px 0; }
+.print-event .print-summary div { text-align: center; }
+.print-event .print-summary strong { display: block; font-size: 20px; }
+.print-event .print-summary span { font-size: 11px; color: #555; }
+.print-event .print-table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 12px; }
+.print-event .print-table th, .print-event .print-table td { border: 1px solid #999; padding: 6px; text-align: left; }
+.print-event .print-table thead { background: #1f6feb; color: #fff; }
+.print-event .print-table tbody tr:nth-child(even) { background: #eef4ff; }
+.print-event h2 { font-size: 16px; margin: 12px 0 4px; }
+.print-event .print-muted { color: #666; font-style: italic; }
+@media print {
+  body * { visibility: hidden; }
+  #printArea, #printArea * { visibility: visible; }
+  #printArea { position: absolute; left: 0; top: 0; width: 100%; }
+}

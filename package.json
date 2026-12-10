@@ -16,6 +16,7 @@
   "dependencies": {
     "better-sqlite3": "^12.2.0",
     "cookie-session": "^2.1.0",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "file-type": "^22.3.0",
     "jsqr": "^1.4.0",

@@ -7,6 +7,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { nextEquipmentId } from './database.js';
+import { parseEquipmentWorkbook } from './excel-import.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const projectDirectory = path.resolve(publicDirectory, '..');
@@ -113,6 +114,27 @@ function eventRepairs(db, eventId) {
     ...repair,
     needs_attention: Boolean(repair.needs_attention)
   }));
+}
+
+function reconcileEventScans(db, eventId, phase) {
+  const expected = db.prepare('SELECT equipment_id FROM event_items WHERE event_id = ?').all(eventId).map((r) => r.equipment_id);
+  const scanned = new Set(db.prepare('SELECT DISTINCT equipment_id FROM scans WHERE event_id = ? AND phase = ?').all(eventId, phase).map((r) => r.equipment_id));
+  const missing = expected.filter((id) => !scanned.has(id));
+  const tx = db.transaction(() => {
+    const insert = db.prepare('INSERT INTO scan_discrepancies (event_id, equipment_id, phase, detected_at) VALUES (?, ?, ?, ?)');
+    const now = new Date().toISOString();
+    for (const id of missing) {
+      const existing = db.prepare(`SELECT 1 FROM scan_discrepancies WHERE event_id=? AND equipment_id=? AND phase=? AND resolved_at IS NULL`).get(eventId, id, phase);
+      if (!existing) insert.run(eventId, id, phase, now);
+    }
+    db.prepare(`
+      UPDATE scan_discrepancies SET resolved_at=?, resolution_note='auto-resolved on scan'
+      WHERE event_id=? AND phase=? AND resolved_at IS NULL
+        AND equipment_id IN (SELECT equipment_id FROM scans WHERE event_id=? AND phase=?)
+    `).run(now, eventId, phase, eventId, phase);
+  });
+  tx();
+  return missing;
 }
 
 export function createApp({
@@ -473,6 +495,11 @@ export function createApp({
     if (kitCount > 0 && phase === 'post' && postCount >= kitCount) {
       db.prepare('UPDATE events SET completed = 1, completed_at = ? WHERE id = ?').run(new Date().toISOString(), event.id);
     }
+    const missing = reconcileEventScans(db, event.id, phase);
+    if (missing.length) {
+      db.prepare(`INSERT INTO alerts (event_id, type, severity, message, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run(event.id, `missing_${phase}_scan`, 'warning', `Missing ${phase}-scans: ${missing.join(', ')}`, new Date().toISOString());
+    }
     // Audit log
     db.prepare('INSERT INTO audit_log (event_id, equipment_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(event.id, equipmentId, 'scan', JSON.stringify({ phase, issue, note, condition: phase === 'post' ? condition : null }), new Date().toISOString());
@@ -635,6 +662,74 @@ export function createApp({
     return res.sendFile(req.params.filename, { root: uploadDirectory }, (error) => {
       if (error && !res.headersSent) res.status(error.statusCode || 404).json({ error: 'Image not found.' });
     });
+  });
+
+  app.get('/api/events/:id/discrepancies', (req, res) => {
+    const event = requireEvent(db, req.params.id, res);
+    if (!event) return;
+    const rows = db.prepare(`
+      SELECT sd.*, e.name AS equipment_name
+      FROM scan_discrepancies sd JOIN equipment e ON e.id = sd.equipment_id
+      WHERE sd.event_id = ? AND sd.resolved_at IS NULL
+      ORDER BY sd.phase, sd.detected_at
+    `).all(event.id);
+    res.json({ discrepancies: rows });
+  });
+
+  app.post('/api/events/:id/discrepancies/:discrepancyId/resolve', (req, res) => {
+    const note = cleanText(req.body?.note, 500);
+    const result = db.prepare(`
+      UPDATE scan_discrepancies SET resolved_at=?, resolution_note=?, resolved_by=?
+      WHERE id=? AND event_id=?
+    `).run(new Date().toISOString(), note, 'admin', req.params.discrepancyId, req.params.id);
+    if (!result.changes) return res.status(404).json({ error: 'Discrepancy not found.' });
+    res.json({ resolved: true });
+  });
+
+  app.get('/api/alerts', (_req, res) => {
+    const rows = db.prepare(`SELECT * FROM alerts WHERE acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 100`).all();
+    res.json({ alerts: rows });
+  });
+
+  app.post('/api/alerts/:id/acknowledge', (req, res) => {
+    const result = db.prepare(`UPDATE alerts SET acknowledged_at=?, acknowledged_by=? WHERE id=?`)
+      .run(new Date().toISOString(), 'admin', req.params.id);
+    if (!result.changes) return res.status(404).json({ error: 'Alert not found.' });
+    res.json({ acknowledged: true });
+  });
+
+  app.post('/api/equipment/import', imageUpload.single('file'), async (req, res, next) => {
+    try {
+      if (!req.file) return res.status(400).json({ error: 'Excel file is required.' });
+      const { rows, errors } = await parseEquipmentWorkbook(req.file.buffer);
+      const createdAt = new Date().toISOString();
+      const imported = [];
+      const skipped = [];
+      const insert = db.prepare(`
+        INSERT INTO equipment (id, name, category, created_at, serial_number, asset_tag, company, asset_type, brand_model, department, assigned_to, inventory_condition, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const createMany = db.transaction(() => {
+        for (const row of rows) {
+          try {
+            const id = nextEquipmentId(db, row.category);
+            insert.run(id, row.name, row.category, createdAt, row.serialNumber || '', row.assetTag || '', row.company || '', row.assetType || '', row.brandModel || '', row.department || '', row.assignedTo || '', row.inventoryCondition || '', row.status || '');
+            db.prepare('INSERT OR IGNORE INTO categories (name, created_at) VALUES (?, ?)').run(row.category, createdAt);
+            imported.push({ id, name: row.name });
+          } catch (error) {
+            if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+              skipped.push({ name: row.name, reason: 'Duplicate serial number or asset tag.' });
+            } else {
+              throw error;
+            }
+          }
+        }
+      });
+      createMany();
+      res.json({ imported: imported.length, skipped: skipped.length + errors.length, errors: [...errors, ...skipped], firstId: imported[0]?.id });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   app.get('/api/qr/gallery', (req, res) => {

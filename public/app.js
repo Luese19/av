@@ -222,11 +222,11 @@ function renderEventDetail() {
   $('#eventsView').innerHTML = `
     <div class="page-head">
       <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">← All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>On-call:</b> ${escapeHTML(event.on_call_names || '—')} (${Number(event.on_call_count || 0)})</span><span><b>Package:</b> ${escapeHTML(event.client_package || '—')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || '—')}</span></div></div>
-      <div class="event-toolbar"><button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">↓ Event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button></div>
+      <div class="event-toolbar">${state.showHistory ? `<button class="button button-dark" data-print-event type="button">Print Event</button>` : `<button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">↓ Event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>`}</div>
     </div>
     <div class="event-summary"><div class="summary-item"><strong>${kit.filter((item) => item.pre_scan_id).length}/${kit.length}</strong><span>Pre complete</span></div><div class="summary-item"><strong>${kit.filter((item) => item.post_scan_id).length}/${kit.length}</strong><span>Post complete</span></div><div class="summary-item"><strong>${repairs.length}</strong><span>Repairs logged</span></div></div>
     <div class="checklist-toolbar"><div class="phase-switch" role="group" aria-label="Checklist phase"><button class="phase-button ${state.phase === 'pre' ? 'active' : ''}" data-phase="pre" type="button">PRE / Load in</button><button class="phase-button ${state.phase === 'post' ? 'active' : ''}" data-phase="post" type="button">POST / Load out</button></div><span class="phase-count">${scannedCount} scanned · ${issueCount} flagged${missingCount ? ` · ${missingCount} missing` : ''}</span><button class="button button-small" data-undo-scan type="button" ${lastScan ? '' : 'disabled'}>↶ Undo last scan</button></div>
-    <form id="scanForm" class="scan-panel">
+    ${state.showHistory ? '' : `    <form id="scanForm" class="scan-panel">
       <div class="field"><label for="scanId">Scan QR / enter equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001" required><button class="button button-primary" type="submit">Scan</button></div></div>
       <button id="cameraButton" class="button button-dark" type="button">▣ Camera</button>
       <div class="scan-options">
@@ -236,6 +236,7 @@ function renderEventDetail() {
       </div>
       <p class="mobile-scan-help">USB/Bluetooth scanners work here like a keyboard. Press Enter to record each scan.</p>
     </form>
+`}
     <div class="checklist">${rows}</div>
     <section class="repair-list"><div class="page-head"><div><p class="eyebrow">Event record</p><h2>Repair log</h2></div></div>${repairRows || '<p class="muted">No repairs recorded for this event.</p>'}</section>`;
 }
@@ -251,7 +252,7 @@ function renderEquipment(filter = '') {
       return direction * collator.compare(String(leftValue), String(rightValue)) || collator.compare(left.id, right.id);
     });
   $('#equipmentView').innerHTML = `
-    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">＋ Category</button><button class="button button-dark" data-print-labels type="button">▦ Print QR labels</button></div></div>
+    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">＋ Category</button><button class="button button-dark" data-print-labels type="button">▦ Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx,.xls" hidden></div></div>
     <div class="inventory-layout">
       <form id="equipmentForm" class="register-form" enctype="multipart/form-data">
         <h2>Add equipment</h2>
@@ -270,7 +271,9 @@ function renderEquipment(filter = '') {
         const needsAttention = item.status && !['In Use', 'Available'].includes(item.status);
         return `<article class="equipment-row"><div class="equipment-image">${item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" loading="lazy">` : '<span>AV</span>'}</div><span class="item-id">${escapeHTML(item.id)}<small class="asset-tag-label">${escapeHTML(item.asset_tag || '')}</small></span><div class="equipment-description"><strong>${escapeHTML(item.name)}</strong><span>${facts}</span></div><span class="category">${escapeHTML(item.category)}</span><div class="last-used"><span>Last used: ${escapeHTML(item.last_event_name || 'Never')}</span>${item.status ? `<span class="status-chip ${needsAttention ? 'warn' : 'good'}">${escapeHTML(item.status)}</span>` : ''}${condition ? `<span class="inventory-condition" title="${escapeHTML(item.inventory_condition)}">${escapeHTML(condition)}</span>` : ''}</div><div class="row-actions"><button class="button button-small" data-history="${escapeHTML(item.id)}" type="button">History</button><button class="button button-small" data-edit-equipment="${escapeHTML(item.id)}" type="button">Edit</button><button class="button button-small button-danger" data-delete-equipment="${escapeHTML(item.id)}" type="button">Delete</button></div></article>`;
       }).join('') || '<div class="empty-state">No matching equipment.</div>'}</div></div>
-    </div>`;
+    </div>
+    </div>`
+
 }
 
 function renderReports() {
@@ -333,6 +336,7 @@ async function submitScan(id) {
     if ($('#scanNoteWrap')) $('#scanNoteWrap').hidden = true;
     notify(`${scan.equipment_id} recorded at ${prettyTime(scan.scanned_at)}`);
     await loadEventDetail(state.currentEventId);
+    if (state.eventDetail?.event?.completed) { state.showHistory = true; await loadEvents(true); }
     $('#scanId')?.focus();
   } catch (error) { notify(error.message); }
 }
@@ -396,6 +400,37 @@ function printLabels() {
     return `<div class="print-label">${qr.createSvgTag(4, 0)}<div><strong>${escapeHTML(item.name)}</strong><span>${escapeHTML(item.id)}<br>${escapeHTML(item.category)}</span></div></div>`;
   }).join('');
   $('#printArea').innerHTML = `<div class="print-sheet">${labels}</div>`;
+  window.print();
+}
+
+function printEvent() {
+  const detail = state.eventDetail;
+  if (!detail) return;
+  const { event, kit, repairs } = detail;
+  const preCount = kit.filter((item) => item.pre_scan_id).length;
+  const postCount = kit.filter((item) => item.post_scan_id).length;
+  const rows = kit.map((item) => `<tr><td>${escapeHTML(item.id)}</td><td>${escapeHTML(item.name)}</td><td>${escapeHTML(item.category)}</td><td>${item.pre_scan_id ? escapeHTML(prettyTime(item.pre_scanned_at)) : 'Not scanned'}</td><td>${item.post_scan_id ? escapeHTML(prettyTime(item.post_scanned_at)) : 'Not scanned'}</td><td>${escapeHTML(item.post_condition || '')}</td></tr>`).join('');
+  const repairRows = (repairs || []).map((repair) => `<tr><td>${escapeHTML(repair.equipment_id)}</td><td>${escapeHTML(repair.equipment_name)}</td><td>${escapeHTML(repair.repaired_by)}</td><td>${escapeHTML(prettyTime(repair.repaired_at))}</td><td>${escapeHTML(repair.issue)}</td><td>${repair.needs_attention ? 'Needs attention' : 'Resolved'}</td></tr>`).join('');
+  $('#printArea').innerHTML = `
+    <div class="print-sheet print-event">
+      <header class="print-header">
+        <div class="print-brand">AV Event Inventory</div>
+        <h1>${escapeHTML(event.name)}</h1>
+        <p class="print-meta">${escapeHTML(prettyDate(event.event_date))} · On-call: ${escapeHTML(event.on_call_names || '—')} (${Number(event.on_call_count || 0)}) · Package: ${escapeHTML(event.client_package || '—')} · Room: ${escapeHTML(event.function_room || '—')}</p>
+      </header>
+      <section class="print-summary">
+        <div><strong>${preCount}/${kit.length}</strong><span>Pre scanned</span></div>
+        <div><strong>${postCount}/${kit.length}</strong><span>Post scanned</span></div>
+        <div><strong>${(repairs || []).length}</strong><span>Repairs</span></div>
+      </section>
+      <h2>Equipment checklist</h2>
+      <table class="print-table">
+        <thead><tr><th>ID</th><th>Name</th><th>Category</th><th>Pre</th><th>Post</th><th>Condition</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <h2>Repairs</h2>
+      ${repairRows ? `<table class="print-table"><thead><tr><th>ID</th><th>Equipment</th><th>Technician</th><th>When</th><th>Issue</th><th>Status</th></tr></thead><tbody>${repairRows}</tbody></table>` : '<p class="print-muted">No repairs recorded.</p>'}
+    </div>`;
   window.print();
 }
 
@@ -466,6 +501,25 @@ document.addEventListener('click', async (event) => {
     try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}/scans/latest?phase=${state.phase}`, { method: 'DELETE' }); await loadEventDetail(state.currentEventId); notify('Latest scan undone.'); } catch (error) { notify(error.message); }
   }
   if (target.hasAttribute('data-print-labels')) return printLabels();
+  if (target.hasAttribute('data-import-excel')) {
+    const input = $('#equipmentImportFile');
+    if (!input) return;
+    input.onchange = async () => {
+      if (!input.files?.length) return;
+      const formData = new FormData();
+      formData.append('file', input.files[0]);
+      try {
+        const result = await api('/api/equipment/import', { method: 'POST', body: formData });
+        await loadEquipment();
+        await loadQRGallery();
+        notify(`Imported ${result.imported} items. Skipped ${result.skipped}.`);
+      } catch (error) { notify(error.message); }
+      input.value = '';
+    };
+    input.click();
+    return;
+  }
+  if (target.hasAttribute('data-print-event')) return printEvent();
   if (target.hasAttribute('data-print-qr')) return printLabels();
   if (target.hasAttribute('data-download-qr')) {
     const itemId = target.dataset.downloadQr;
@@ -524,6 +578,13 @@ document.addEventListener('submit', async (event) => {
       await loadEventDetail(state.currentEventId);
       await loadEvents();
       notify('Event updated.');
+    } else if (formId === 'equipmentImportForm') {
+      const equipmentData = new FormData(form);
+      const result = await api('/api/equipment/import', { method: 'POST', body: equipmentData });
+      form.reset();
+      await loadEquipment();
+      await loadQRGallery();
+      notify(`Imported ${result.imported} items. Skipped ${result.skipped}.`);
     } else if (formId === 'equipmentForm') {
       const equipmentData = new FormData(form);
       equipmentData.set('quantity', String(Number(data.quantity)));
