@@ -1,11 +1,12 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import express from 'express';
 import cookieSession from 'cookie-session';
 import multer from 'multer';
 import { fileTypeFromBuffer } from 'file-type';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
 import { nextEquipmentId } from './database.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -38,6 +39,15 @@ async function saveEquipmentImage(file, uploadDirectory) {
 
 async function removeUnusedImage(db, uploadDirectory, filename) {
   if (!filename) return;
+  if (db.prepare('SELECT 1 FROM equipment WHERE image_filename = ? LIMIT 1').get(filename)) return;
+  await unlink(path.join(uploadDirectory, filename)).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+async function removeUnusedCrewPhoto(db, uploadDirectory, filename) {
+  if (!filename || /^https?:\/\//i.test(filename)) return;
+  if (db.prepare('SELECT 1 FROM crew WHERE photo_url = ? LIMIT 1').get(filename)) return;
   if (db.prepare('SELECT 1 FROM equipment WHERE image_filename = ? LIMIT 1').get(filename)) return;
   await unlink(path.join(uploadDirectory, filename)).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
@@ -77,13 +87,57 @@ function requireEvent(db, id, res) {
   return event;
 }
 
+function assignedCrewIds(db, eventId) {
+  return db.prepare('SELECT crew_id FROM event_crew WHERE event_id = ? ORDER BY assigned_at, crew_id').all(eventId).map((row) => row.crew_id);
+}
+
+function validCrewIds(db, crewIds, eventId = null) {
+  if (!crewIds.length) return true;
+  const matches = db.prepare(`SELECT id FROM crew WHERE id IN (${crewIds.map(() => '?').join(',')}) AND (active = 1 OR EXISTS (SELECT 1 FROM event_crew WHERE event_crew.event_id = ? AND event_crew.crew_id = crew.id))`).all(...crewIds, eventId);
+  return matches.length === crewIds.length;
+}
+
+const eventStatuses = new Set(['DRAFT', 'UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']);
+
+function addNotification(db, userId, eventId, type, message) {
+  if (!userId) return;
+  db.prepare('INSERT INTO notifications (id, user_id, event_id, type, message, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(randomUUID(), userId, eventId || null, type, message, new Date().toISOString());
+}
+
+function timeInMinutes(value, fallback) {
+  const time = value || fallback;
+  const match = typeof time === 'string' && time.match(/^(\d{2}):(\d{2})$/);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function crewSchedulingConflicts(db, { date, start, end, crewIds, excludeEventId = null }) {
+  if (!crewIds.length || start == null || end == null) return [];
+  const candidates = db.prepare(`
+    SELECT e.id, e.name, e.setup_time, e.event_start_time, e.event_end_time,
+      ec.crew_id, c.name AS crew_name
+    FROM events e
+    JOIN event_crew ec ON ec.event_id = e.id
+    JOIN crew c ON c.id = ec.crew_id
+    WHERE e.event_date = ? AND e.status NOT IN ('CANCELLED', 'COMPLETED') AND e.id <> COALESCE(?, '')
+      AND ec.crew_id IN (${crewIds.map(() => '?').join(',')})
+  `).all(date, excludeEventId, ...crewIds);
+  return candidates.filter(row => {
+    const otherStart = timeInMinutes(row.setup_time, row.event_start_time);
+    const otherEnd = timeInMinutes(row.event_end_time, row.event_start_time);
+    return otherStart != null && otherEnd != null && start < otherEnd && otherStart < end;
+  });
+}
+
 function eventChecklist(db, eventId) {
   return db.prepare(`
     SELECT equipment.id, equipment.name, equipment.category,
       pre.id AS pre_scan_id, pre.scanned_at AS pre_scanned_at,
       pre.issue AS pre_issue, pre.note AS pre_note,
+      COALESCE(NULLIF(pre.scanned_by_name, ''), (SELECT display_name FROM users WHERE id = pre.scanned_by_user_id)) AS pre_scanned_by,
       post.id AS post_scan_id, post.scanned_at AS post_scanned_at,
       post.issue AS post_issue, post.note AS post_note,
+      COALESCE(NULLIF(post.scanned_by_name, ''), (SELECT display_name FROM users WHERE id = post.scanned_by_user_id)) AS post_scanned_by,
       post.condition AS post_condition
     FROM event_items
     JOIN equipment ON equipment.id = event_items.equipment_id
@@ -138,26 +192,187 @@ export function createApp({
     maxAge: 12 * 60 * 60 * 1000
   }));
 
+  const hashPassword = (value, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(String(value), salt, 64).toString('hex')}`;
+  const verifyPassword = (value, stored) => {
+    const [salt, hash] = String(stored || '').split(':');
+    if (!salt || !hash) return false;
+    const actual = scryptSync(String(value), salt, 64);
+    const expected = Buffer.from(hash, 'hex');
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  };
+  if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+    const username = cleanText(process.env.SUPER_ADMIN_USERNAME || 'admin', 80).toLowerCase();
+    db.prepare('INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(randomUUID(), username, 'Super Admin', hashPassword(password), 'SUPER_ADMIN', new Date().toISOString());
+  }
+
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
-  app.get('/api/session', (req, res) => res.json({ authenticated: Boolean(req.session?.authenticated) }));
+  app.get('/api/session', (req, res) => {
+    const current = req.session?.userId ? db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ? AND active = 1').get(req.session.userId) : null;
+    const user = current ? { id: current.id, username: current.username, displayName: current.display_name, role: current.role } : null;
+    if (!current) req.session = null;
+    else req.session.user = user;
+    res.json({ authenticated: Boolean(user), user });
+  });
   app.post('/api/login', (req, res) => {
-    if (!safeEqual(req.body?.password || '', password)) {
-      return res.status(401).json({ error: 'Incorrect password.' });
-    }
-    req.session = { authenticated: true };
-    return res.json({ authenticated: true });
+    const username = cleanText(req.body?.username || (req.body?.password ? 'admin' : ''), 80);
+    const user = db.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(username);
+    if (!user || !verifyPassword(req.body?.password || '', user.password_hash)) return res.status(401).json({ error: 'Incorrect username or password.' });
+    req.session = { userId: user.id, user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role } };
+    return res.json({ authenticated: true, user: req.session.user });
   });
   app.post('/api/logout', (req, res) => {
     req.session = null;
     res.clearCookie('av.session');
-    res.json({ authenticated: false });
+    res.json({ authenticated: false, user: null });
   });
 
   const requireAuthenticated = (req, res, next) => {
-    if (!req.session?.authenticated) return res.status(401).json({ error: 'Please sign in.' });
+    if (!req.session?.userId) return res.status(401).json({ error: 'Please sign in.' });
+    const current = db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ? AND active = 1').get(req.session.userId);
+    if (!current) { req.session = null; return res.status(401).json({ error: 'Please sign in again.' }); }
+    req.session.user = { id: current.id, username: current.username, displayName: current.display_name, role: current.role };
     next();
   };
   app.use('/api', requireAuthenticated);
+
+  const requireRole = (...roles) => (req, res, next) => roles.includes(req.session?.user?.role) ? next() : res.status(403).json({ error: 'You do not have permission to perform this action.' });
+  const requireAssignedEvent = (req, res, next) => {
+    const event = getEvent(db, req.params.id);
+    if (!event) return res.status(404).json({ error: 'Event not found.' });
+    if (req.session.user.role === 'SUPER_ADMIN') return next();
+    if (req.session.user.role !== 'ADMIN' || event.scan_personnel_id !== req.session.userId) return res.status(403).json({ error: 'This event is not assigned to you for equipment scans.' });
+    if (event.completed || event.status === 'CANCELLED') return res.status(409).json({ error: 'Completed or cancelled events are read-only.' });
+    next();
+  };
+
+  app.get('/api/dashboard/summary', (_req, res) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const upcomingEvents = db.prepare("SELECT COUNT(*) AS count FROM events WHERE event_date >= ? AND status IN ('UPCOMING', 'DRAFT')").get(today).count;
+    const inProgressEvents = db.prepare("SELECT COUNT(*) AS count FROM events WHERE status = 'IN_PROGRESS'").get().count;
+    const incompleteChecklists = db.prepare(`
+      SELECT COUNT(*) AS count FROM events e
+      WHERE e.status NOT IN ('COMPLETED', 'CANCELLED') AND EXISTS (SELECT 1 FROM event_items i WHERE i.event_id = e.id)
+        AND (SELECT COUNT(DISTINCT equipment_id) FROM scans s WHERE s.event_id = e.id AND s.phase = 'post') < (SELECT COUNT(*) FROM event_items i WHERE i.event_id = e.id)
+    `).get().count;
+    const equipmentIssues = db.prepare("SELECT COUNT(*) AS count FROM equipment WHERE archived = 0 AND (status NOT IN ('', 'In Use', 'Available') OR inventory_condition LIKE 'Needs repair%' OR inventory_condition LIKE 'Faulty%')").get().count;
+    const unassignedEvents = db.prepare("SELECT COUNT(*) AS count FROM events e WHERE e.status IN ('DRAFT','UPCOMING','IN_PROGRESS') AND (e.scan_personnel_id IS NULL OR NOT EXISTS (SELECT 1 FROM event_crew ec WHERE ec.event_id = e.id))").get().count;
+    res.json({ upcomingEvents, inProgressEvents, incompleteChecklists, equipmentIssues, unassignedEvents });
+  });
+
+  app.get('/api/notifications', (req, res) => {
+    const notifications = db.prepare('SELECT id, event_id, type, message, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(req.session.userId);
+    res.json({ notifications, unreadCount: notifications.filter(item => !item.read_at).length });
+  });
+  app.post('/api/notifications/:id/read', (req, res) => {
+    const result = db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL')
+      .run(new Date().toISOString(), req.params.id, req.session.userId);
+    res.json({ read: result.changes > 0 });
+  });
+
+  app.get('/api/admin/backup', requireRole('SUPER_ADMIN'), async (_req, res, next) => {
+    let directory;
+    try {
+      directory = await mkdtemp(path.join(os.tmpdir(), 'av-event-backup-'));
+      const filename = path.join(directory, 'av-event-inventory.sqlite');
+      await db.backup(filename);
+      res.download(filename, `av-event-inventory-${new Date().toISOString().slice(0, 10)}.sqlite`, async error => {
+        await rm(directory, { recursive: true, force: true }).catch(() => {});
+        if (error && !res.headersSent) next(error);
+      });
+    } catch (error) {
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/users', requireRole('SUPER_ADMIN'), (_req, res) => res.json(db.prepare('SELECT id, username, display_name, role, active, created_at FROM users ORDER BY display_name COLLATE NOCASE').all()));
+  app.post('/api/admin/users', requireRole('SUPER_ADMIN'), (req, res) => {
+    const username = cleanText(req.body?.username, 80).toLowerCase();
+    const displayName = cleanText(req.body?.displayName, 120);
+    const userPassword = String(req.body?.password || '');
+    const role = cleanText(req.body?.role, 20).toUpperCase();
+    if (!/^[a-z0-9._-]{3,80}$/.test(username) || !displayName || userPassword.length < 12 || !['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Use a valid username, display name, role, and password of at least 12 characters.' });
+    const id = randomUUID();
+    try { db.prepare('INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, username, displayName, hashPassword(userPassword), role, new Date().toISOString()); }
+    catch (error) { if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'That username already exists.' }); throw error; }
+    res.status(201).json({ id, username, display_name: displayName, role, active: 1 });
+  });
+  app.put('/api/admin/users/:id', requireRole('SUPER_ADMIN'), (req, res) => {
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    const role = req.body?.role === undefined ? user.role : cleanText(req.body?.role, 20).toUpperCase();
+    const active = req.body?.active === undefined ? user.active : (req.body?.active === false || req.body?.active === 0 ? 0 : 1);
+    if (!['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Select a valid role.' });
+    if (user.id === req.session.userId && (!active || role !== 'SUPER_ADMIN')) return res.status(400).json({ error: 'You cannot deactivate or demote your own account.' });
+    db.prepare('UPDATE users SET role = ?, active = ? WHERE id = ?').run(role, active, user.id);
+    if (req.body?.password) {
+      if (String(req.body.password).length < 12) return res.status(400).json({ error: 'Password must be at least 12 characters.' });
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), user.id);
+    }
+    res.json({ ok: true });
+  });
+  app.delete('/api/admin/users/:id', requireRole('SUPER_ADMIN'), (req, res) => {
+    const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (user.id === req.session.userId) return res.status(400).json({ error: 'You cannot delete your own account.' });
+    const removeUser = db.transaction(() => {
+      db.prepare('UPDATE events SET scan_personnel_id = NULL WHERE scan_personnel_id = ?').run(user.id);
+      return db.prepare('DELETE FROM users WHERE id = ?').run(user.id).changes;
+    });
+    res.json({ deleted: removeUser() === 1 });
+  });
+
+  app.get('/api/admin/crew', requireRole('SUPER_ADMIN'), (_req, res) => res.json(db.prepare('SELECT * FROM crew ORDER BY active DESC, name COLLATE NOCASE').all()));
+  app.post('/api/admin/crew', requireRole('SUPER_ADMIN'), imageUpload.single('photo'), async (req, res, next) => {
+    const name = cleanText(req.body?.name, 120);
+    if (!name) return res.status(400).json({ error: 'Crew name is required.' });
+    let photoFilename;
+    try {
+      photoFilename = await saveEquipmentImage(req.file, uploadDirectory);
+      const crewMember = { id: randomUUID(), name, role: cleanText(req.body?.role, 80), phone: cleanText(req.body?.phone, 40), photo_url: photoFilename || '', created_at: new Date().toISOString(), active: 1 };
+      db.prepare('INSERT INTO crew (id, name, role, phone, photo_url, created_at, active) VALUES (?, ?, ?, ?, ?, ?, 1)').run(crewMember.id, crewMember.name, crewMember.role, crewMember.phone, crewMember.photo_url, crewMember.created_at);
+      res.status(201).json(crewMember);
+    } catch (error) {
+      if (photoFilename) await removeUnusedCrewPhoto(db, uploadDirectory, photoFilename).catch(() => {});
+      next(error);
+    }
+  });
+  app.put('/api/admin/crew/:id', requireRole('SUPER_ADMIN'), imageUpload.single('photo'), async (req, res, next) => {
+    const existing = db.prepare('SELECT * FROM crew WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Crew member not found.' });
+    const name = req.body?.name === undefined ? existing.name : cleanText(req.body.name, 120);
+    const role = req.body?.role === undefined ? existing.role : cleanText(req.body.role, 80);
+    const phone = req.body?.phone === undefined ? existing.phone : cleanText(req.body.phone, 40);
+    const active = req.body?.active === undefined ? existing.active : ([false, 0, '0', 'false'].includes(req.body.active) ? 0 : 1);
+    if (!name) return res.status(400).json({ error: 'Crew member name is required.' });
+    let photoFilename;
+    try {
+      photoFilename = await saveEquipmentImage(req.file, uploadDirectory);
+      const storedPhoto = photoFilename || (req.body?.removePhoto === 'true' ? '' : existing.photo_url);
+      db.prepare('UPDATE crew SET name = ?, role = ?, phone = ?, photo_url = ?, active = ? WHERE id = ?').run(name, role, phone, storedPhoto, active, existing.id);
+      if (storedPhoto !== existing.photo_url) await removeUnusedCrewPhoto(db, uploadDirectory, existing.photo_url);
+      res.json({ ...existing, name, role, phone, photo_url: storedPhoto, active });
+    } catch (error) {
+      if (photoFilename) await removeUnusedCrewPhoto(db, uploadDirectory, photoFilename).catch(() => {});
+      next(error);
+    }
+  });
+  app.delete('/api/admin/crew/:id', requireRole('SUPER_ADMIN'), (req, res) => {
+    res.json({ deactivated: db.prepare('UPDATE crew SET active = 0 WHERE id = ?').run(req.params.id).changes > 0 });
+  });
+
+  app.use('/api', (req, res, next) => {
+    const role = req.session.user.role;
+    if (role === 'SUPER_ADMIN') return next();
+    if (req.method !== 'GET' && !(req.method === 'POST' && /^\/notifications\/[^/]+\/read$/.test(req.path)) && !(role === 'ADMIN' && req.method === 'POST' && /^\/events\/[^/]+\/scans$/.test(req.path)) && !(role === 'ADMIN' && req.method === 'DELETE' && /^\/events\/[^/]+\/scans\/latest$/.test(req.path))) return res.status(403).json({ error: 'This action requires Super Admin access.' });
+    if (['/reports/attention.csv', '/equipment/export.csv'].includes(req.path) || req.path.endsWith('.csv') || req.path.startsWith('/admin/')) return res.status(403).json({ error: 'This function requires Super Admin access.' });
+    if (role === 'ADMIN' && req.method === 'GET' && !req.path.startsWith('/events') && req.path !== '/notifications' && req.path !== '/dashboard/summary') return res.status(403).json({ error: 'This page is not available for Admin accounts.' });
+    if ((role === 'USER') && (req.method === 'GET') && (req.path.startsWith('/qr/') && req.path !== '/qr/gallery' || req.path === '/alerts' || req.path.startsWith('/equipment/') && req.path.endsWith('/history'))) return res.status(403).json({ error: 'This function is not available for your role.' });
+    if (role === 'ADMIN' && req.method === 'POST' && /^\/events\/[^/]+\/scans$/.test(req.path)) return requireAssignedEvent(req, res, next);
+    if (role === 'ADMIN' && req.method === 'DELETE' && /^\/events\/[^/]+\/scans\/latest$/.test(req.path)) return requireAssignedEvent(req, res, next);
+    next();
+  });
 
   app.get('/api/categories', (_req, res) => {
     res.json(db.prepare('SELECT name FROM categories ORDER BY name COLLATE NOCASE').all().map((row) => row.name));
@@ -202,7 +417,12 @@ export function createApp({
       WHERE (? = 1 OR archived = 0)
         AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
     `).get(includeArchived ? 1 : 0, search, search, search, search).c;
-    res.json({ equipment: rows.map((item) => ({ ...item, archived: Boolean(item.archived) })), total, limit, offset, hasMore: offset + limit < total });
+    const visibleRows = rows.map((item) => {
+      if (req.session.user.role === 'SUPER_ADMIN') return { ...item, archived: Boolean(item.archived) };
+      const { id, name, category, serial_number, asset_tag, image_filename, status, inventory_condition, archived } = item;
+      return { id, name, category, serial_number, asset_tag, image_filename, status, inventory_condition, archived: Boolean(archived) };
+    });
+    res.json({ equipment: visibleRows, total, limit, offset, hasMore: offset + limit < total });
   });
 
   app.post('/api/equipment', imageUpload.single('image'), async (req, res, next) => {
@@ -316,24 +536,42 @@ export function createApp({
   });
 
   app.get('/api/events', (req, res) => {
-    const completed = req.query?.completed === '1' ? 1 : 0;
+    const completed = req.query?.completed === '1' || String(req.query?.status || '').toUpperCase() === 'COMPLETED' ? 1 : 0;
     const limit = Math.min(Number(req.query.limit) || 50, 200);
     const offset = Number(req.query.offset) || 0;
+    const clauses = [completed ? "events.status = 'COMPLETED'" : "events.status <> 'COMPLETED'"];
+    const params = [];
+    const search = cleanText(req.query.q, 120);
+    const dateFrom = cleanText(req.query.dateFrom, 10);
+    const dateTo = cleanText(req.query.dateTo, 10);
+    const room = cleanText(req.query.room, 120);
+    const status = cleanText(req.query.status, 20).toUpperCase();
+    const crewId = cleanText(req.query.crewId, 80);
+    const scanPersonnelId = cleanText(req.query.scanPersonnelId, 80);
+    if (search) { clauses.push('(events.name LIKE ? OR events.organizer LIKE ? OR events.function_room LIKE ? OR events.client_package LIKE ?)'); params.push(...Array(4).fill(`%${search}%`)); }
+    if (dateFrom) { clauses.push('events.event_date >= ?'); params.push(dateFrom); }
+    if (dateTo) { clauses.push('events.event_date <= ?'); params.push(dateTo); }
+    if (room) { clauses.push('events.function_room LIKE ?'); params.push(`%${room}%`); }
+    if (eventStatuses.has(status)) { clauses.push('events.status = ?'); params.push(status); }
+    if (crewId) { clauses.push('EXISTS (SELECT 1 FROM event_crew ec WHERE ec.event_id = events.id AND ec.crew_id = ?)'); params.push(crewId); }
+    if (scanPersonnelId) { clauses.push('events.scan_personnel_id = ?'); params.push(scanPersonnelId); }
+    const where = clauses.join(' AND ');
     const events = db.prepare(`
       SELECT 
         events.*,
         COUNT(DISTINCT event_items.equipment_id) AS kit_count,
+        (SELECT group_concat(c.name, ', ') FROM event_crew ec JOIN crew c ON c.id = ec.crew_id WHERE ec.event_id = events.id) AS assigned_crew_names,
         COUNT(DISTINCT CASE WHEN scans.phase = 'pre' THEN scans.equipment_id END) AS pre_count,
         COUNT(DISTINCT CASE WHEN scans.phase = 'post' THEN scans.equipment_id END) AS post_count
       FROM events
       LEFT JOIN event_items ON event_items.event_id = events.id
       LEFT JOIN scans ON scans.event_id = events.id
-      WHERE events.completed = ?
+      WHERE ${where}
       GROUP BY events.id
       ORDER BY events.event_date DESC, events.created_at DESC
       LIMIT ? OFFSET ?
-    `).all(completed, limit, offset);
-    const total = db.prepare('SELECT COUNT(*) AS c FROM events WHERE completed = ?').get(completed).c;
+    `).all(...params, limit, offset);
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM events WHERE ${where}`).get(...params).c;
     res.json({ events, total, limit, offset, hasMore: offset + limit < total });
   });
 
@@ -348,9 +586,34 @@ export function createApp({
     const onCallCount = Number.isFinite(Number(req.body?.onCallCount)) ? Math.max(0, Math.floor(Number(req.body.onCallCount))) : 0;
     const clientPackage = cleanText(req.body?.clientPackage, 160);
     const functionRoom = cleanText(req.body?.functionRoom, 160);
-    const event = { id: randomUUID(), name, event_date: eventDate, created_at: new Date().toISOString(), on_call_names: onCallNames, on_call_count: onCallCount, client_package: clientPackage, function_room: functionRoom };
-    db.prepare('INSERT INTO events (id, name, event_date, created_at, on_call_names, on_call_count, client_package, function_room) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(event.id, event.name, event.event_date, event.created_at, event.on_call_names, event.on_call_count, event.client_package, event.function_room);
+    const organizer = cleanText(req.body?.organizer, 160);
+    const avLead = cleanText(req.body?.avLead, 160);
+    const setupTime = cleanText(req.body?.setupTime, 10);
+    const eventStartTime = cleanText(req.body?.eventStartTime, 10);
+    const eventEndTime = cleanText(req.body?.eventEndTime, 10);
+    const scanPersonnelId = cleanText(req.body?.scanPersonnelId, 80) || null;
+    const status = cleanText(req.body?.status, 20).toUpperCase() || 'UPCOMING';
+    if (!['DRAFT', 'UPCOMING'].includes(status)) return res.status(400).json({ error: 'New events must be Draft or Upcoming.' });
+    if (req.body?.onCallCrewIds !== undefined && !Array.isArray(req.body.onCallCrewIds)) return res.status(400).json({ error: 'Choose one or more crew members.' });
+    const requestedCrewIds = Array.isArray(req.body?.onCallCrewIds) ? req.body.onCallCrewIds : (req.body?.onCallCrewId ? [req.body.onCallCrewId] : []);
+    const onCallCrewIds = [...new Set(requestedCrewIds.map(id => cleanText(id, 80)).filter(Boolean))];
+    if (scanPersonnelId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(scanPersonnelId)) return res.status(400).json({ error: 'Equipment Scan Personnel must be an active Admin.' });
+    if (!validCrewIds(db, onCallCrewIds)) return res.status(400).json({ error: 'One or more selected crew members are inactive or unavailable.' });
+    const scheduleStart = timeInMinutes(setupTime, eventStartTime);
+    const eventStartMinutes = timeInMinutes(eventStartTime);
+    const scheduleEnd = timeInMinutes(eventEndTime, eventStartTime);
+    if ((setupTime && scheduleStart == null) || (eventStartTime && eventStartMinutes == null) || (eventEndTime && scheduleEnd == null) || (scheduleStart != null && eventStartMinutes != null && scheduleStart > eventStartMinutes) || (eventStartMinutes != null && scheduleEnd != null && scheduleEnd <= eventStartMinutes)) return res.status(400).json({ error: 'Set valid event times in setup, start, and end order.' });
+    const conflicts = crewSchedulingConflicts(db, { date: eventDate, start: scheduleStart, end: scheduleEnd, crewIds: onCallCrewIds });
+    if (conflicts.length) return res.status(409).json({ error: `Crew scheduling conflict: ${conflicts.map(item => `${item.crew_name} is assigned to ${item.name}`).join('; ')}.` });
+    const event = { id: randomUUID(), name, event_date: eventDate, created_at: new Date().toISOString(), on_call_names: onCallNames, on_call_count: onCallCount, on_call_crew_ids: onCallCrewIds, client_package: clientPackage, function_room: functionRoom, organizer, av_lead: avLead, setup_time: setupTime, event_start_time: eventStartTime, event_end_time: eventEndTime, status, scan_personnel_id: scanPersonnelId };
+    const createEvent = db.transaction(() => {
+      db.prepare('INSERT INTO events (id, name, event_date, created_at, on_call_names, on_call_count, on_call_crew_id, client_package, function_room, organizer, av_lead, setup_time, event_start_time, event_end_time, scan_personnel_id, status) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(event.id, event.name, event.event_date, event.created_at, event.on_call_names, event.on_call_count, event.client_package, event.function_room, event.organizer, event.av_lead, event.setup_time, event.event_start_time, event.event_end_time, event.scan_personnel_id, status);
+      const assignCrew = db.prepare('INSERT INTO event_crew (event_id, crew_id, assigned_at) VALUES (?, ?, ?)');
+      for (const crewId of onCallCrewIds) assignCrew.run(event.id, crewId, event.created_at);
+      if (scanPersonnelId) addNotification(db, scanPersonnelId, event.id, 'EVENT_ASSIGNED', `You have been assigned to scan equipment for ${name}.`);
+    });
+    createEvent();
     res.status(201).json(event);
   });
 
@@ -359,26 +622,69 @@ export function createApp({
     if (!event) return;
     const name = cleanText(req.body?.name, 160) || event.name;
     const eventDate = cleanText(req.body?.date, 10) || event.event_date;
-    const onCallNames = cleanText(req.body?.onCallNames, 500);
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(eventDate) ? new Date(`${eventDate}T00:00:00.000Z`) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== eventDate) return res.status(400).json({ error: 'A valid event date is required.' });
+    const onCallNames = req.body?.onCallNames === undefined ? event.on_call_names : cleanText(req.body.onCallNames, 500);
     const onCallCount = Number.isFinite(Number(req.body?.onCallCount)) ? Math.max(0, Math.floor(Number(req.body.onCallCount))) : event.on_call_count;
     const clientPackage = cleanText(req.body?.clientPackage, 160);
     const functionRoom = cleanText(req.body?.functionRoom, 160);
-    db.prepare('UPDATE events SET name=?, event_date=?, on_call_names=?, on_call_count=?, client_package=?, function_room=? WHERE id=?')
-      .run(name, eventDate, onCallNames, onCallCount, clientPackage, functionRoom, event.id);
-    res.json({ ...event, name, event_date: eventDate, on_call_names: onCallNames, on_call_count: onCallCount, client_package: clientPackage, function_room: functionRoom });
+    const organizer = req.body?.organizer === undefined ? event.organizer : cleanText(req.body.organizer, 160);
+    const avLead = req.body?.avLead === undefined ? event.av_lead : cleanText(req.body.avLead, 160);
+    const setupTime = req.body?.setupTime === undefined ? event.setup_time : cleanText(req.body.setupTime, 10);
+    const eventStartTime = req.body?.eventStartTime === undefined ? event.event_start_time : cleanText(req.body.eventStartTime, 10);
+    const eventEndTime = req.body?.eventEndTime === undefined ? event.event_end_time : cleanText(req.body.eventEndTime, 10);
+    const scanPersonnelId = req.body?.scanPersonnelId === undefined ? event.scan_personnel_id : (cleanText(req.body.scanPersonnelId, 80) || null);
+    if (req.body?.onCallCrewIds !== undefined && !Array.isArray(req.body.onCallCrewIds)) return res.status(400).json({ error: 'Choose one or more crew members.' });
+    const requestedCrewIds = Array.isArray(req.body?.onCallCrewIds) ? req.body.onCallCrewIds
+      : req.body?.onCallCrewId !== undefined ? (req.body.onCallCrewId ? [req.body.onCallCrewId] : [])
+        : assignedCrewIds(db, event.id);
+    const onCallCrewIds = [...new Set(requestedCrewIds.map(id => cleanText(id, 80)).filter(Boolean))];
+    if (scanPersonnelId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(scanPersonnelId)) return res.status(400).json({ error: 'Equipment Scan Personnel must be an active Admin.' });
+    if (!validCrewIds(db, onCallCrewIds, event.id)) return res.status(400).json({ error: 'One or more selected crew members are inactive or unavailable.' });
+    const scheduleStart = timeInMinutes(setupTime, eventStartTime);
+    const eventStartMinutes = timeInMinutes(eventStartTime);
+    const scheduleEnd = timeInMinutes(eventEndTime, eventStartTime);
+    if ((setupTime && scheduleStart == null) || (eventStartTime && eventStartMinutes == null) || (eventEndTime && scheduleEnd == null) || (scheduleStart != null && eventStartMinutes != null && scheduleStart > eventStartMinutes) || (eventStartMinutes != null && scheduleEnd != null && scheduleEnd <= eventStartMinutes)) return res.status(400).json({ error: 'Set valid event times in setup, start, and end order.' });
+    if (!['COMPLETED', 'CANCELLED'].includes(event.status)) {
+      const conflicts = crewSchedulingConflicts(db, { date: eventDate, start: scheduleStart, end: scheduleEnd, crewIds: onCallCrewIds, excludeEventId: event.id });
+      if (conflicts.length) return res.status(409).json({ error: `Crew scheduling conflict: ${conflicts.map(item => `${item.crew_name} is assigned to ${item.name}`).join('; ')}.` });
+    }
+    const updateEvent = db.transaction(() => {
+      db.prepare('UPDATE events SET name=?, event_date=?, on_call_names=?, on_call_count=?, on_call_crew_id=NULL, client_package=?, function_room=?, organizer=?, av_lead=?, setup_time=?, event_start_time=?, event_end_time=?, scan_personnel_id=? WHERE id=?')
+        .run(name, eventDate, onCallNames, onCallCount, clientPackage, functionRoom, organizer, avLead, setupTime, eventStartTime, eventEndTime, scanPersonnelId, event.id);
+      db.prepare('DELETE FROM event_crew WHERE event_id = ?').run(event.id);
+      const assignCrew = db.prepare('INSERT INTO event_crew (event_id, crew_id, assigned_at) VALUES (?, ?, ?)');
+      for (const crewId of onCallCrewIds) assignCrew.run(event.id, crewId, new Date().toISOString());
+      if (scanPersonnelId && scanPersonnelId !== event.scan_personnel_id) addNotification(db, scanPersonnelId, event.id, 'EVENT_ASSIGNED', `You have been assigned to scan equipment for ${name}.`);
+    });
+    updateEvent();
+    res.json({ ...event, name, event_date: eventDate, on_call_names: onCallNames, on_call_count: onCallCount, on_call_crew_ids: onCallCrewIds, client_package: clientPackage, function_room: functionRoom, organizer, av_lead: avLead, setup_time: setupTime, event_start_time: eventStartTime, event_end_time: eventEndTime, scan_personnel_id: scanPersonnelId });
+  });
+  app.put('/api/events/:id/status', requireRole('SUPER_ADMIN'), (req, res) => {
+    const event = requireEvent(db, req.params.id, res);
+    if (!event) return;
+    const status = cleanText(req.body?.status, 20).toUpperCase();
+    if (!eventStatuses.has(status)) return res.status(400).json({ error: 'Choose a valid event status.' });
+    const completedAt = status === 'COMPLETED' ? (event.completed_at || new Date().toISOString()) : null;
+    db.prepare('UPDATE events SET status = ?, completed = ?, completed_at = ? WHERE id = ?').run(status, status === 'COMPLETED' ? 1 : 0, completedAt, event.id);
+    if (event.scan_personnel_id && status !== event.status) addNotification(db, event.scan_personnel_id, event.id, 'EVENT_STATUS', `${event.name} status changed to ${status.replaceAll('_', ' ').toLowerCase()}.`);
+    res.json({ id: event.id, status, completed_at: completedAt });
   });
   app.post('/api/events/:id/complete', (req, res) => {
     const event = requireEvent(db, req.params.id, res);
     if (!event) return;
     const now = new Date().toISOString();
-    db.prepare('UPDATE events SET completed = 1, completed_at = ? WHERE id = ?').run(now, event.id);
+    db.prepare("UPDATE events SET completed = 1, completed_at = ?, status = 'COMPLETED' WHERE id = ?").run(now, event.id);
     res.json({ ok: true });
   });
   app.get('/api/events/:id', (req, res) => {
-    const event = requireEvent(db, req.params.id, res);
-    if (!event) return;
+    const existingEvent = requireEvent(db, req.params.id, res);
+    if (!existingEvent) return;
+    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(existingEvent.id);
+    event.on_call_crew = db.prepare('SELECT crew.id, crew.name, crew.role, crew.photo_url FROM event_crew JOIN crew ON crew.id = event_crew.crew_id WHERE event_crew.event_id = ? ORDER BY crew.name COLLATE NOCASE').all(event.id);
     const scans = db.prepare(`
-      SELECT scans.*, equipment.name AS equipment_name, equipment.category AS equipment_category
+      SELECT scans.*, equipment.name AS equipment_name, equipment.category AS equipment_category,
+        COALESCE(NULLIF(scans.scanned_by_name, ''), (SELECT display_name FROM users WHERE id = scans.scanned_by_user_id)) AS scanned_by
       FROM scans JOIN equipment ON equipment.id = scans.equipment_id
       WHERE scans.event_id = ? ORDER BY scans.id DESC
     `).all(event.id);
@@ -463,19 +769,20 @@ export function createApp({
       db.prepare('INSERT OR IGNORE INTO event_items (event_id, equipment_id, added_at) VALUES (?, ?, ?)')
         .run(event.id, equipmentId, scannedAt);
       return db.prepare(`
-        INSERT INTO scans (event_id, equipment_id, phase, scanned_at, issue, note, condition, idempotency_key)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(event.id, equipmentId, phase, scannedAt, issue ? 1 : 0, note, phase === 'post' ? condition : null, idempotencyKey || null);
+        INSERT INTO scans (event_id, equipment_id, phase, scanned_at, issue, note, condition, idempotency_key, scanned_by_user_id, scanned_by_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(event.id, equipmentId, phase, scannedAt, issue ? 1 : 0, note, phase === 'post' ? condition : null, idempotencyKey || null, req.session.userId, req.session.user.displayName);
     });
     const result = addScan();
+    if (phase === 'pre' && ['UPCOMING', 'DRAFT'].includes(event.status)) db.prepare("UPDATE events SET status = 'IN_PROGRESS' WHERE id = ?").run(event.id);
     const kitCount = db.prepare('SELECT COUNT(*) AS c FROM event_items WHERE event_id = ?').get(event.id).c;
     const postCount = db.prepare('SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = ?').get(event.id, 'post').c;
     if (kitCount > 0 && phase === 'post' && postCount >= kitCount) {
-      db.prepare('UPDATE events SET completed = 1, completed_at = ? WHERE id = ?').run(new Date().toISOString(), event.id);
+      db.prepare("UPDATE events SET completed = 1, completed_at = ?, status = 'COMPLETED' WHERE id = ?").run(new Date().toISOString(), event.id);
     }
     // Audit log
-    db.prepare('INSERT INTO audit_log (event_id, equipment_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(event.id, equipmentId, 'scan', JSON.stringify({ phase, issue, note, condition: phase === 'post' ? condition : null }), new Date().toISOString());
+    db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(event.id, equipmentId, req.session.userId, 'scan', JSON.stringify({ phase, issue, note, condition: phase === 'post' ? condition : null }), new Date().toISOString());
     res.status(201).json({
       id: result.lastInsertRowid,
       event_id: event.id,

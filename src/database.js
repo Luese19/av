@@ -45,10 +45,43 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       created_at TEXT NOT NULL,
       on_call_names TEXT NOT NULL DEFAULT '',
       on_call_count INTEGER NOT NULL DEFAULT 0,
+      on_call_crew_id TEXT,
       client_package TEXT NOT NULL DEFAULT '',
       function_room TEXT NOT NULL DEFAULT '',
       completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
-      completed_at TEXT
+      completed_at TEXT,
+      organizer TEXT NOT NULL DEFAULT '',
+      av_lead TEXT NOT NULL DEFAULT '',
+      setup_time TEXT NOT NULL DEFAULT '',
+      event_start_time TEXT NOT NULL DEFAULT '',
+      scan_personnel_id TEXT,
+      event_end_time TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'UPCOMING' CHECK (status IN ('DRAFT', 'UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'))
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('USER', 'ADMIN', 'SUPER_ADMIN')),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS crew (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      photo_url TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+    );
+    CREATE TABLE IF NOT EXISTS event_crew (
+      event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      crew_id TEXT NOT NULL REFERENCES crew(id) ON DELETE CASCADE,
+      assigned_at TEXT NOT NULL,
+      PRIMARY KEY (event_id, crew_id)
     );
 
     CREATE TABLE IF NOT EXISTS event_items (
@@ -66,7 +99,8 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       scanned_at TEXT NOT NULL,
       issue INTEGER NOT NULL DEFAULT 0 CHECK (issue IN (0, 1)),
       note TEXT NOT NULL DEFAULT '',
-      condition TEXT CHECK (condition IS NULL OR condition IN ('Good', 'Needs repair', 'Faulty'))
+      condition TEXT CHECK (condition IS NULL OR condition IN ('Good', 'Needs repair', 'Faulty')),
+      scanned_by_name TEXT NOT NULL DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS scans_event_phase_item_time
@@ -93,6 +127,16 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       action TEXT NOT NULL,
       details TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      event_id TEXT REFERENCES events(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      read_at TEXT
     );
 
     CREATE INDEX IF NOT EXISTS repairs_event_time
@@ -148,11 +192,31 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       db.exec(`ALTER TABLE events ADD COLUMN ${column} ${definition}`);
     }
   }
+  for (const [column, definition] of [
+    ['organizer', "TEXT NOT NULL DEFAULT ''"], ['av_lead', "TEXT NOT NULL DEFAULT ''"],
+    ['setup_time', "TEXT NOT NULL DEFAULT ''"], ['event_start_time', "TEXT NOT NULL DEFAULT ''"],
+    ['scan_personnel_id', 'TEXT'], ['on_call_crew_id', 'TEXT'],
+    ['event_end_time', "TEXT NOT NULL DEFAULT ''"], ['status', "TEXT NOT NULL DEFAULT 'UPCOMING'"]
+  ]) {
+    if (!eventColumns.has(column)) db.exec(`ALTER TABLE events ADD COLUMN ${column} ${definition}`);
+  }
+  db.exec(`
+    UPDATE events SET status = 'COMPLETED' WHERE completed = 1 AND status <> 'CANCELLED';
+    INSERT OR IGNORE INTO event_crew (event_id, crew_id, assigned_at)
+      SELECT events.id, events.on_call_crew_id, events.created_at
+      FROM events JOIN crew ON crew.id = events.on_call_crew_id
+      WHERE events.on_call_crew_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS event_crew_member ON event_crew(crew_id, event_id);
+  `);
 
   const scansColumns = new Set(db.pragma('table_info(scans)').map((column) => column.name));
   if (!scansColumns.has('idempotency_key')) {
     db.exec(`ALTER TABLE scans ADD COLUMN idempotency_key TEXT`);
   }
+  if (!scansColumns.has('scanned_by_user_id')) db.exec('ALTER TABLE scans ADD COLUMN scanned_by_user_id TEXT');
+  if (!scansColumns.has('scanned_by_name')) db.exec("ALTER TABLE scans ADD COLUMN scanned_by_name TEXT NOT NULL DEFAULT ''");
+  const crewColumns = new Set(db.pragma('table_info(crew)').map((column) => column.name));
+  if (!crewColumns.has('active')) db.exec('ALTER TABLE crew ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
 
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS equipment_serial_number_unique
@@ -161,6 +225,8 @@ export function createDatabase(filename = process.env.DB_PATH || './data/av-inve
       ON equipment(asset_tag) WHERE asset_tag <> '';
     CREATE UNIQUE INDEX IF NOT EXISTS scans_idempotency_key
       ON scans(idempotency_key) WHERE idempotency_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS events_status_date ON events(status, event_date);
+    CREATE INDEX IF NOT EXISTS notifications_user_unread ON notifications(user_id, read_at, created_at DESC);
     INSERT OR IGNORE INTO categories (name, created_at)
       SELECT category, MIN(created_at) FROM equipment
       WHERE TRIM(category) <> '' GROUP BY category COLLATE NOCASE;
