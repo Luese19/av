@@ -434,9 +434,8 @@ export function createApp({
     }
     const addItems = db.transaction(() => {
       const add = db.prepare('INSERT OR IGNORE INTO event_items (event_id, equipment_id, added_at) VALUES (?, ?, ?)');
-      const markInUse = db.prepare("UPDATE equipment SET status = 'In Use' WHERE id = ?");
       let added = 0;
-      for (const id of ids) { added += add.run(event.id, id, new Date().toISOString()).changes; markInUse.run(id); }
+      for (const id of ids) added += add.run(event.id, id, new Date().toISOString()).changes;
       return added;
     });
     res.json({ added: addItems(), kit_count: db.prepare('SELECT COUNT(*) AS count FROM event_items WHERE event_id = ?').get(event.id).count });
@@ -505,7 +504,6 @@ export function createApp({
     const addScan = db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO event_items (event_id, equipment_id, added_at) VALUES (?, ?, ?)')
         .run(event.id, equipmentId, scannedAt);
-      db.prepare("UPDATE equipment SET status = 'In Use' WHERE id = ?").run(equipmentId);
       return db.prepare(`
         INSERT INTO scans (event_id, equipment_id, phase, scanned_at, issue, note, condition, idempotency_key)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
