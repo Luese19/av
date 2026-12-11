@@ -4,6 +4,7 @@ const state = {
   showHistory: false,
   events: [],
   equipment: [],
+  equipmentTotal: 0,
   currentEventId: null,
   eventDetail: null,
   phase: 'pre',
@@ -20,6 +21,7 @@ const state = {
   cameraDetector: null,
   repairSource: null,
   qrGallery: [],
+  qrGalleryTotal: 0,
   qrGalleryFilter: ''
 };
 
@@ -100,6 +102,7 @@ async function loadEquipment() {
   try {
     const [equipRes, categories] = await Promise.all([api('/api/equipment'), api('/api/categories')]);
     state.equipment = equipRes.equipment || equipRes; // backward compat
+    state.equipmentTotal = typeof equipRes.total === 'number' ? equipRes.total : state.equipment.length;
     state.categories = categories;
     if (state.view === 'equipment') renderEquipment();
     if (state.currentEventId) renderEventDetail();
@@ -110,6 +113,7 @@ async function loadQRGallery() {
   try {
     const response = await api('/api/qr/gallery');
     state.qrGallery = response.qrGallery || response;
+    state.qrGalleryTotal = typeof response.total === 'number' ? response.total : state.qrGallery.length;
     if (state.view === 'qrgallery') renderQRGallery();
   } catch (error) { notify(error.message); }
 }
@@ -142,7 +146,7 @@ function renderQRGallery(filter = '') {
       <div>
         <p class="eyebrow">QR Gallery / 04</p>
         <h1>QR Codes</h1>
-        <div class="event-meta"><span><b>${visible.length}</b> of ${state.qrGallery.length} codes</span></div>
+        <div class="event-meta"><span><b>${visible.length}</b> of ${state.qrGalleryTotal} codes</span></div>
       </div>
       <div class="event-toolbar">
         <input id="qrGallerySearch" type="search" value="${escapeHTML(filter)}" placeholder="Search ID, name, or category" aria-label="Search QR gallery">
@@ -264,7 +268,7 @@ function renderEquipment(filter = '') {
         <div class="field"><label for="equipmentImage">Equipment image</label><div class="file-upload"><label class="file-upload-button" for="equipmentImage">Choose image</label><span id="equipmentImageFileName" class="file-upload-name" aria-live="polite">No image selected</span><input id="equipmentImage" class="file-upload-input" name="image" type="file" accept="image/png,image/jpeg,image/webp"></div><span class="muted">PNG, JPEG or WebP · max 5 MB</span></div>
         <button class="button button-primary" type="submit">＋ Add to register</button>
       </form>
-      <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control">Sort<select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="icon-button sort-direction" type="button" aria-label="Sort ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'}">${state.equipmentSortDirection === 'asc' ? '↑' : '↓'}</button><span class="status-chip">${state.equipment.length} assets</span></div><div class="equipment-list">${visible.map((item) => {
+      <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control">Sort<select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="icon-button sort-direction" type="button" aria-label="Sort ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'}">${state.equipmentSortDirection === 'asc' ? '↑' : '↓'}</button><span class="status-chip">${state.equipmentTotal} assets</span></div><div class="equipment-list">${visible.map((item) => {
         const facts = [item.brand_model, item.serial_number && `S/N ${item.serial_number}`, item.asset_tag && `Tag ${item.asset_tag}`]
           .filter(Boolean).map(escapeHTML).join(' · ');
         const condition = item.inventory_condition?.split(':')[0];
