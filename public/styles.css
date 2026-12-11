@@ -349,9 +349,6 @@ textarea { min-height: 78px; resize: vertical; }
   body > * { display: none !important; }
   #printArea { display: block !important; }
   .print-sheet { grid-template-columns: repeat(3, 1fr); }
-<<<<<<< Updated upstream
-}
-=======
 }
 
 
@@ -405,4 +402,3 @@ textarea { min-height: 78px; resize: vertical; }
   #printArea, #printArea * { visibility: visible; }
   #printArea { position: absolute; left: 0; top: 0; width: 100%; }
 }
->>>>>>> Stashed changes

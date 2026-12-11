@@ -98,9 +98,6 @@ function showView(view) {
   });
   if (view === 'events') loadEvents(state.showHistory);
   if (view === 'equipment') loadEquipment();
-<<<<<<< Updated upstream
-  if (view === 'reports') renderReports();
-=======
   if (view === 'reports') loadEvents(true).then(renderReports);
   if (view === 'qrgallery') loadQRGallery();
   if (view === 'users') loadUsers();
@@ -154,7 +151,6 @@ function renderCrew() {
       return `<article class="crew-admin-card"><div class="crew-admin-profile">${photo ? `<img src="${escapeHTML(photo)}" alt="${escapeHTML(person.name)}">` : '<span class="crew-avatar">AV</span>'}<div><h2>${escapeHTML(person.name)}</h2><span class="status-chip ${person.active ? 'good' : 'warn'}">${person.active ? 'Active' : 'Inactive'}</span></div></div>
         <form class="crew-edit-form" data-crew-id="${escapeHTML(person.id)}" enctype="multipart/form-data"><label class="field">Name<input name="name" value="${escapeHTML(person.name)}" required></label><label class="field">Role<input name="role" value="${escapeHTML(person.role)}"></label><label class="field">Phone<input name="phone" value="${escapeHTML(person.phone)}"></label>${photoInput}${photo ? '<label class="toggle-label"><input name="removePhoto" type="checkbox" value="true"> Remove current photo</label>' : ''}<label class="toggle-label"><input name="active" type="checkbox" ${person.active ? 'checked' : ''}> Active for new event assignments</label><button class="button button-primary" type="submit">Save profile</button></form></article>`;
     }).join('') || '<div class="empty-state">No crew members yet.</div>'}</div>`;
->>>>>>> Stashed changes
 }
 
 async function loadEvents(completed = false) {
@@ -181,8 +177,6 @@ async function loadEquipment() {
   } catch (error) { notify(error.message); }
 }
 
-<<<<<<< Updated upstream
-=======
 async function loadQRGallery() {
   try {
     const collected = [];
@@ -241,7 +235,6 @@ function renderQRGallery(filter = '') {
     ${visible.length ? `<div class="qr-gallery-grid">${cards}</div>` : `<div class="empty-state"><strong>No QR codes yet.</strong><p class="muted">Add equipment on the Equipment screen to generate QR codes.</p><button class="button button-primary" data-view="equipment" type="button">Go to Equipment</button></div>`}`;
 }
 
->>>>>>> Stashed changes
 async function loadEventDetail(eventId) {
   try {
     state.currentEventId = eventId;
@@ -308,11 +301,7 @@ function renderEventDetail() {
     const missing = state.phase === 'post' && item.pre_scan_id && !item.post_scan_id;
     return `<article class="check-item ${hasIssue ? 'has-issue' : ''}">
       <div><span class="item-id">${escapeHTML(item.id)}</span><span class="item-name">${escapeHTML(item.name)}</span><span class="muted">${escapeHTML(item.category)}</span></div>
-<<<<<<< Updated upstream
-      <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? '<span class="status-chip warn">Missing</span>' : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue · ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
-=======
       <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? (state.phase === 'post' ? '<span class="status-chip good">In Use</span>' : '<span class="status-chip warn">Missing</span>') : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue Â· ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
->>>>>>> Stashed changes
       <div class="scan-cell"><b>${state.phase === 'pre' ? (item.post_scanned_at ? 'Post returned' : 'Post pending') : (item.pre_scanned_at ? `Pre: ${escapeHTML(prettyTime(item.pre_scanned_at))}` : 'No pre scan')}</b>${item.post_condition && state.phase === 'pre' ? escapeHTML(item.post_condition) : ''}</div>
       <div class="check-actions">${issueScanId ? `<button class="button button-small" data-repair="${escapeHTML(item.id)}" data-scan-id="${issueScanId}" data-note="${escapeHTML(issueNote || '')}" type="button">ï¼‹ Repair</button>` : ''}</div>
     </article>`;
@@ -328,27 +317,16 @@ function renderEventDetail() {
   const assignedCrewNames = (event.on_call_crew || []).map(person => person.name).join(', ') || 'Unassigned';
 
   $('#eventsView').innerHTML = `
-<<<<<<< Updated upstream
-    <div class="page-head">
-      <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">← All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>On-call:</b> ${escapeHTML(event.on_call_names || '—')} (${Number(event.on_call_count || 0)})</span><span><b>Package:</b> ${escapeHTML(event.client_package || '—')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || '—')}</span></div></div>
-      <div class="event-toolbar"><button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">↓ Event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button></div>
-=======
     <div class="page-head event-detail-head">
       <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">â† All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>Organizer:</b> ${escapeHTML(event.organizer || 'â€”')}</span><span><b>AV Lead:</b> ${escapeHTML(event.av_lead || 'â€”')}</span><span><b>On-call crew:</b> ${Number(event.on_call_count || 0)}</span><span><b>Assigned crew members:</b> ${escapeHTML(assignedCrewNames)}</span><span><b>Package:</b> ${escapeHTML(event.client_package || 'â€”')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || 'â€”')}</span><span><b>Setup:</b> ${escapeHTML(event.setup_time || 'â€”')} Â· <b>Start:</b> ${escapeHTML(event.event_start_time || 'â€”')}</span></div></div>
       <div class="event-toolbar">${state.showHistory ? (canManage ? `<button class="button button-dark" data-print-event type="button">Print Event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">â†“ Event CSV</a>` : '') : canManage ? `<button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">â†“ Event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>` : ''}</div>
->>>>>>> Stashed changes
     </div>
     ${canManage ? `<form id="eventStatusForm" class="event-status-form"><strong>Status: ${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</strong><label class="field"><span>Change status</span><select name="status">${['DRAFT','UPCOMING','IN_PROGRESS','COMPLETED','CANCELLED'].map(status => `<option value="${status}" ${event.status===status?'selected':''}>${status.replaceAll('_',' ')}</option>`).join('')}</select></label><button class="button button-small" type="submit">Update status</button></form>` : `<p class="event-status-line">Status: ${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</p>`}
     <p class="event-timing"><strong>Schedule:</strong> Setup ${escapeHTML(event.setup_time || 'â€”')} Â· Start ${escapeHTML(event.event_start_time || 'â€”')} Â· End ${escapeHTML(event.event_end_time || 'â€”')}</p>
     <div class="event-summary"><div class="summary-item"><strong>${kit.filter((item) => item.pre_scan_id).length}/${kit.length}</strong><span>Pre complete</span></div><div class="summary-item"><strong>${kit.filter((item) => item.post_scan_id).length}/${kit.length}</strong><span>Post complete</span></div><div class="summary-item"><strong>${repairs.length}</strong><span>Repairs logged</span></div></div>
-<<<<<<< Updated upstream
-    <div class="checklist-toolbar"><div class="phase-switch" role="group" aria-label="Checklist phase"><button class="phase-button ${state.phase === 'pre' ? 'active' : ''}" data-phase="pre" type="button">PRE / Load in</button><button class="phase-button ${state.phase === 'post' ? 'active' : ''}" data-phase="post" type="button">POST / Load out</button></div><span class="phase-count">${scannedCount} scanned · ${issueCount} flagged${missingCount ? ` · ${missingCount} missing` : ''}</span><button class="button button-small" data-undo-scan type="button" ${lastScan ? '' : 'disabled'}>↶ Undo last scan</button></div>
-    <form id="scanForm" class="scan-panel">
-=======
     ${canManage && !state.showHistory ? `<details class="kit-builder"><summary>Manage event equipment checklist</summary><form id="kitForm" class="kit-controls"><label class="field"><span>Add equipment by</span><select id="kitMode" name="mode"><option value="all">All active equipment</option><option value="categories">Category</option><option value="ids">Equipment IDs</option><option value="copy">Copy another event</option></select></label><div data-mode-field="categories" hidden><label class="field"><span>Category</span><select name="category">${categoryOptions}</select></label></div><div data-mode-field="ids" hidden><label class="field"><span>Equipment IDs</span><input name="ids" placeholder="AUD-001, MIC-002"></label></div><div data-mode-field="copy" hidden><label class="field"><span>Copy checklist from</span><select name="sourceEventId">${kitSelectOptions()}</select></label></div><button class="button button-primary" type="submit">Add to checklist</button></form></details>` : ''}
     <div class="checklist-toolbar"><div class="phase-switch" role="group" aria-label="Checklist phase"><button class="phase-button ${state.phase === 'pre' ? 'active' : ''}" data-phase="pre" type="button">PRE / Load in</button><button class="phase-button ${state.phase === 'post' ? 'active' : ''}" data-phase="post" type="button">POST / Load out</button></div><span class="phase-count">${scannedCount} scanned Â· ${issueCount} flagged${missingCount ? ` Â· ${missingCount} missing` : ''}</span>${canScan && !state.showHistory ? `<button class="button button-small" data-undo-scan type="button" ${lastScan ? '' : 'disabled'}>â†¶ Undo last scan</button>` : ''}</div>
     ${state.showHistory || !canScan || event.completed ? '' : `    <form id="scanForm" class="scan-panel">
->>>>>>> Stashed changes
       <div class="field"><label for="scanId">Scan QR / enter equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001" required><button class="button button-primary" type="submit">Scan</button></div></div>
       <button id="cameraButton" class="button button-dark" type="button">â–£ Camera</button>
       <div class="scan-options">
@@ -357,7 +335,7 @@ function renderEventDetail() {
         ${state.phase === 'post' ? `<div class="field condition-select"><label for="scanCondition">Return condition</label><select id="scanCondition"><option>Good</option><option>Needs repair</option><option>Faulty</option></select></div>` : ''}
       </div>
       <p class="mobile-scan-help">USB/Bluetooth scanners work here like a keyboard. Press Enter to record each scan.</p>
-    </form>
+    </form>`}
     <div class="checklist">${rows}</div>
     <details class="scan-history"><summary>Scan activity and operator attribution</summary><div class="scan-history-list">${scans.map(scan => `<article><time>${escapeHTML(prettyTime(scan.scanned_at))}</time><span class="status-chip">${escapeHTML(scan.phase.toUpperCase())}</span><strong>${escapeHTML(scan.equipment_id)} Â· ${escapeHTML(scan.equipment_name || '')}</strong><span>${escapeHTML(scan.scanned_by || 'Unknown operator')}${scan.issue ? ` Â· Issue: ${escapeHTML(scan.note || 'Flagged')}` : ''}</span></article>`).join('') || '<p class="muted">No scans have been recorded.</p>'}</div></details>
     <section class="repair-list"><div class="page-head"><div><p class="eyebrow">Event record</p><h2>Repair log</h2></div></div>${repairRows || '<p class="muted">No repairs recorded for this event.</p>'}</section>`;
@@ -374,11 +352,7 @@ function renderEquipment(filter = '') {
       return direction * collator.compare(String(leftValue), String(rightValue)) || collator.compare(left.id, right.id);
     });
   $('#equipmentView').innerHTML = `
-<<<<<<< Updated upstream
-    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">＋ Category</button><button class="button button-dark" data-print-labels type="button">▦ Print QR labels</button></div></div>
-=======
     <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">ï¼‹ Category</button><button class="button button-dark" data-print-labels type="button">â–¦ Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx,.xls" hidden></div></div>
->>>>>>> Stashed changes
     <div class="inventory-layout">
       <form id="equipmentForm" class="register-form" enctype="multipart/form-data">
         <h2>Add equipment</h2>
@@ -390,24 +364,15 @@ function renderEquipment(filter = '') {
         <div class="field"><label for="equipmentImage">Equipment image</label><div class="file-upload"><label class="file-upload-button" for="equipmentImage">Choose image</label><span id="equipmentImageFileName" class="file-upload-name" aria-live="polite">No image selected</span><input id="equipmentImage" class="file-upload-input" name="image" type="file" accept="image/png,image/jpeg,image/webp"></div><span class="muted">PNG, JPEG or WebP Â· max 5 MB</span></div>
         <button class="button button-primary" type="submit">ï¼‹ Add to register</button>
       </form>
-<<<<<<< Updated upstream
-      <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control">Sort<select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="icon-button sort-direction" type="button" aria-label="Sort ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'}">${state.equipmentSortDirection === 'asc' ? '↑' : '↓'}</button><span class="status-chip">${state.equipment.length} assets</span></div><div class="equipment-list">${visible.map((item) => {
-=======
       <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control">Sort<select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="icon-button sort-direction" type="button" aria-label="Sort ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'}">${state.equipmentSortDirection === 'asc' ? 'â†‘' : 'â†“'}</button><span class="status-chip">${state.equipmentTotal} assets</span></div><div class="equipment-list">${visible.map((item) => {
->>>>>>> Stashed changes
         const facts = [item.brand_model, item.serial_number && `S/N ${item.serial_number}`, item.asset_tag && `Tag ${item.asset_tag}`]
           .filter(Boolean).map(escapeHTML).join(' Â· ');
         const condition = item.inventory_condition?.split(':')[0];
         const needsAttention = item.status && !['In Use', 'Available'].includes(item.status);
         return `<article class="equipment-row"><div class="equipment-image">${item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" loading="lazy">` : '<span>AV</span>'}</div><span class="item-id">${escapeHTML(item.id)}<small class="asset-tag-label">${escapeHTML(item.asset_tag || '')}</small></span><div class="equipment-description"><strong>${escapeHTML(item.name)}</strong><span>${facts}</span></div><span class="category">${escapeHTML(item.category)}</span><div class="last-used"><span>Last used: ${escapeHTML(item.last_event_name || 'Never')}</span>${item.status ? `<span class="status-chip ${needsAttention ? 'warn' : 'good'}">${escapeHTML(item.status)}</span>` : ''}${condition ? `<span class="inventory-condition" title="${escapeHTML(item.inventory_condition)}">${escapeHTML(condition)}</span>` : ''}</div><div class="row-actions"><button class="button button-small" data-history="${escapeHTML(item.id)}" type="button">History</button><button class="button button-small" data-edit-equipment="${escapeHTML(item.id)}" type="button">Edit</button><button class="button button-small button-danger" data-delete-equipment="${escapeHTML(item.id)}" type="button">Delete</button></div></article>`;
       }).join('') || '<div class="empty-state">No matching equipment.</div>'}</div></div>
-<<<<<<< Updated upstream
-    </div>`;
-=======
     </div>
     </div>`;
-  $('#equipmentView').querySelector('[data-print-labels]')?.remove();
->>>>>>> Stashed changes
 }
 
 function renderReports() {
@@ -536,8 +501,6 @@ function printLabels() {
   window.print();
 }
 
-<<<<<<< Updated upstream
-=======
 function printEvent() {
   const detail = state.eventDetail;
   if (!detail) return;
@@ -590,7 +553,6 @@ function openEventEditDialog(event) {
     </form></div>`);
 }
 
->>>>>>> Stashed changes
 document.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;
