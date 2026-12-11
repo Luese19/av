@@ -462,6 +462,26 @@ export function createApp({
     }
     const equipment = db.prepare('SELECT id FROM equipment WHERE id = ? AND archived = 0').get(equipmentId);
     if (!equipment) return res.status(404).json({ error: 'Equipment ID not found in the register.' });
+
+    const existingScan = db.prepare(`
+      SELECT * FROM scans
+      WHERE event_id = ? AND equipment_id = ? AND phase = ?
+      ORDER BY id DESC LIMIT 1
+    `).get(event.id, equipmentId, phase);
+    if (existingScan) {
+      db.prepare('INSERT INTO audit_log (event_id, equipment_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(event.id, equipmentId, 'duplicate_scan_attempt', JSON.stringify({ phase }), new Date().toISOString());
+      return res.status(200).json({
+        id: existingScan.id,
+        event_id: existingScan.event_id,
+        equipment_id: existingScan.equipment_id,
+        phase: existingScan.phase,
+        scanned_at: existingScan.scanned_at,
+        issue: Boolean(existingScan.issue),
+        note: existingScan.note,
+        condition: existingScan.condition
+      });
+    }
     
     // Check for existing scan with same idempotency key
     if (idempotencyKey) {

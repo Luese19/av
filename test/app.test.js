@@ -139,9 +139,12 @@ test('event kits can be built by category, all equipment, IDs, or copied from an
 });
 
 test('undo removes only the latest scan in its phase', async () => {
+  const created = await agent.post('/api/equipment').send({ name: 'Undo mic', category: 'Audio', quantity: 2 });
+  const firstId = created.body[0].id;
+  const secondId = created.body[1].id;
   const event = await agent.post('/api/events').send({ name: 'Undo test', date: '2026-12-05' });
-  await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: 'AUD-002', phase: 'pre' });
-  await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: 'AUD-002', phase: 'pre' });
+  await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: firstId, phase: 'pre' });
+  await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: secondId, phase: 'pre' });
   const undone = await agent.delete(`/api/events/${event.body.id}/scans/latest?phase=pre`);
   assert.equal(undone.status, 200);
   const detail = await agent.get(`/api/events/${event.body.id}`);
