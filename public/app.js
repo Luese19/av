@@ -100,9 +100,21 @@ async function loadEvents(completed = false) {
 
 async function loadEquipment() {
   try {
-    const [equipRes, categories] = await Promise.all([api('/api/equipment'), api('/api/categories')]);
-    state.equipment = equipRes.equipment || equipRes; // backward compat
-    state.equipmentTotal = typeof equipRes.total === 'number' ? equipRes.total : state.equipment.length;
+    const collected = [];
+    let offset = 0;
+    let total = 0;
+    while (true) {
+      const res = await api(`/api/equipment?limit=200&offset=${offset}`);
+      const items = res.equipment || res || [];
+      collected.push(...items);
+      total = typeof res.total === 'number' ? res.total : collected.length;
+      if (!res.hasMore) break;
+      offset += items.length || 200;
+      if (offset >= total) break;
+    }
+    state.equipment = collected;
+    state.equipmentTotal = total || collected.length;
+    const categories = await api('/api/categories');
     state.categories = categories;
     if (state.view === 'equipment') renderEquipment();
     if (state.currentEventId) renderEventDetail();
@@ -111,9 +123,20 @@ async function loadEquipment() {
 
 async function loadQRGallery() {
   try {
-    const response = await api('/api/qr/gallery');
-    state.qrGallery = response.qrGallery || response;
-    state.qrGalleryTotal = typeof response.total === 'number' ? response.total : state.qrGallery.length;
+    const collected = [];
+    let offset = 0;
+    let total = 0;
+    while (true) {
+      const res = await api(`/api/qr/gallery?limit=200&offset=${offset}`);
+      const items = res.qrGallery || res || [];
+      collected.push(...items);
+      total = typeof res.total === 'number' ? res.total : collected.length;
+      if (!res.hasMore) break;
+      offset += items.length || 200;
+      if (offset >= total) break;
+    }
+    state.qrGallery = collected;
+    state.qrGalleryTotal = total || collected.length;
     if (state.view === 'qrgallery') renderQRGallery();
   } catch (error) { notify(error.message); }
 }
