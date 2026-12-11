@@ -6,7 +6,6 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'node:test';
 import Database from 'better-sqlite3';
 import { closeDatabase, createDatabase, categoryPrefix, nextEquipmentId } from '../src/database.js';
-import { getPdfInventoryRows } from '../src/pdf-inventory-data.js';
 
 const databases = [];
 
@@ -71,64 +70,6 @@ test('database migration preserves existing equipment and seeds categories', () 
     assert.equal(db.prepare('SELECT name FROM categories WHERE name = ?').get('Audio').name, 'Audio');
   } finally {
     closeDatabase(db);
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('PDF inventory data covers every unique asset tag and retains source metadata', () => {
-  const rows = getPdfInventoryRows();
-  const tags = rows.map((row) => row.assetTag);
-  assert.equal(rows.length, 194);
-  assert.equal(tags[0], '0200');
-  assert.equal(tags.at(-1), '0393');
-  assert.equal(new Set(tags).size, rows.length);
-  assert.equal(new Set(rows.map((row) => row.serialNumber).filter(Boolean)).size,
-    rows.filter((row) => row.serialNumber).length);
-  assert.equal(rows.find((row) => row.assetTag === '0200').name, 'AD UFH 9000 Wireles Microphone');
-  assert.equal(rows.find((row) => row.assetTag === '0200').serialNumber, '');
-  assert.equal(rows.find((row) => row.assetTag === '0213').status, 'In Repair');
-  assert.equal(rows.find((row) => row.assetTag === '0213').inventoryCondition.startsWith('Unserviceable / Broken'), true);
-  assert.equal(rows.find((row) => row.assetTag === '0227').sourceCategory, '');
-  assert.equal(rows.find((row) => row.assetTag === '0227').category, 'Uncategorized');
-});
-
-test('PDF importer backs up and replaces an isolated database with all source records', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'av-pdf-import-'));
-  const filename = join(directory, 'inventory.sqlite');
-  const legacyDb = createDatabase(filename);
-  legacyDb.prepare('INSERT INTO equipment (id, name, category, created_at) VALUES (?, ?, ?, ?)')
-    .run('OLD-001', 'Legacy item', 'Audio', new Date().toISOString());
-  legacyDb.prepare('INSERT INTO events (id, name, event_date, created_at) VALUES (?, ?, ?, ?)')
-    .run('old-event', 'Legacy event', '2026-01-01', new Date().toISOString());
-  closeDatabase(legacyDb);
-
-  try {
-    const result = spawnSync(process.execPath, ['src/import-pdf-inventory.js', '--replace'], {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_PATH: filename },
-      encoding: 'utf8'
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Imported 194 equipment records/);
-    const backupPath = result.stdout.match(/Backup created: (.+)/)?.[1]?.trim();
-    assert.ok(backupPath);
-
-    const importedDb = new Database(filename, { readonly: true });
-    const backupDb = new Database(backupPath, { readonly: true });
-    try {
-      assert.equal(importedDb.prepare('SELECT COUNT(*) AS count FROM equipment').get().count, 194);
-      assert.equal(importedDb.prepare('SELECT COUNT(*) AS count FROM events').get().count, 0);
-      assert.equal(importedDb.prepare('SELECT COUNT(*) AS count FROM scans').get().count, 0);
-      assert.equal(importedDb.prepare('SELECT COUNT(*) AS count FROM repairs').get().count, 0);
-      assert.equal(importedDb.prepare('SELECT id FROM equipment WHERE asset_tag = ?').get('0200').id, 'WMX-001');
-      assert.equal(importedDb.prepare('SELECT serial_number FROM equipment WHERE asset_tag = ?').get('0342').serial_number, '850009251129AE62');
-      assert.equal(backupDb.prepare('SELECT COUNT(*) AS count FROM equipment').get().count, 1);
-      assert.equal(backupDb.prepare('SELECT id FROM events').get().id, 'old-event');
-    } finally {
-      importedDb.close();
-      backupDb.close();
-    }
-  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });

@@ -9,7 +9,6 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --env-file-if-exists=.env --watch src/server.js",
-    "import:pdf": "node --env-file-if-exists=.env src/import-pdf-inventory.js",
     "rotate:secrets": "node src/rotate-secrets.js",
     "test": "node --test"
   },
