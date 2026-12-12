@@ -944,6 +944,26 @@ export function createApp({
     });
   });
 
+  app.get('/api/qr/gallery', (req, res) => {
+    const search = cleanText(req.query.search, 100);
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const rows = db.prepare(`
+      SELECT id, name, category, image_filename
+      FROM equipment
+      WHERE archived = 0
+        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
+      ORDER BY category COLLATE NOCASE, name COLLATE NOCASE, id
+      LIMIT ? OFFSET ?
+    `).all(search, search, search, search, limit, offset);
+    const total = db.prepare(`
+      SELECT COUNT(*) AS count FROM equipment
+      WHERE archived = 0
+        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
+    `).get(search, search, search, search).count;
+    res.json({ qrGallery: rows, total, limit, offset, hasMore: offset + rows.length < total });
+  });
+
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
   app.use('/vendor/qrcode-generator', express.static(path.join(projectDirectory, 'node_modules/qrcode-generator/dist')));
   app.use('/vendor/jsqr', express.static(path.join(projectDirectory, 'node_modules/jsqr/dist')));

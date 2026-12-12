@@ -32,13 +32,13 @@
   </div>
 
   <div id="appShell" hidden>
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
     <header class="topbar">
-      <a class="brand" href="#events" aria-label="Marquis AV inventory home"><img class="company-logo nav-logo" src="/marquis_logo_transparent_gold.png" alt=""><span>MARQUIS<small>AV INVENTORY</small></span></a>
+      <a class="brand" href="#view=events" aria-label="Marquis AV inventory home"><img class="company-logo nav-logo" src="/marquis_logo_transparent_gold.png" alt=""><span>MARQUIS<small>AV INVENTORY</small></span></a>
       <nav class="main-nav" aria-label="Main navigation">
         <button class="nav-button active" data-view="events" data-role="USER ADMIN SUPER_ADMIN">Events</button>
         <button class="nav-button" data-view="equipment" data-role="USER SUPER_ADMIN">Equipment</button>
         <button class="nav-button" data-view="qrgallery" data-role="USER SUPER_ADMIN">QR Gallery</button>
-        <button class="nav-button" data-view="events" data-history type="button" data-role="USER ADMIN SUPER_ADMIN">Event History</button>
         <button class="nav-button" data-view="reports" data-role="SUPER_ADMIN">Exports</button>
         <button class="nav-button" data-view="crew" data-role="SUPER_ADMIN">Crew</button>
         <button class="nav-button" data-view="users" data-role="SUPER_ADMIN">Access</button>
@@ -48,7 +48,7 @@
       <button id="logoutButton" class="button button-quiet logout-button" type="button">Sign out</button>
     </header>
 
-    <main id="mainContent" class="main-content">
+    <main id="mainContent" class="main-content" tabindex="-1">
       <section id="eventsView" class="view"></section>
       <section id="equipmentView" class="view" hidden></section>
       <section id="reportsView" class="view" hidden></section>
