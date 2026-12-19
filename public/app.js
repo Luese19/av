@@ -1,4 +1,4 @@
-const state = {
+﻿const state = {
   user: null,
   users: [],
   crew: [],
@@ -24,12 +24,9 @@ const state = {
   unreadNotifications: 0,
   equipment: [],
   equipmentTotal: 0,
-<<<<<<< HEAD
-=======
   equipmentHasMore: false,
   equipmentSearch: '',
   equipmentSearchTimer: null,
->>>>>>> testing
   currentEventId: null,
   eventDetail: null,
   phase: 'pre',
@@ -44,17 +41,10 @@ const state = {
   cameraStream: null,
   cameraFrame: null,
   cameraDetector: null,
-<<<<<<< HEAD
-  repairSource: null,
-  qrGallery: [],
-  qrGalleryTotal: 0,
-  qrGalleryFilter: ''
-=======
   cameraSubmitting: false,
   cameraBlockedCode: null,
   cameraClearFrames: 0,
   repairSource: null
->>>>>>> testing
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -371,12 +361,6 @@ function filterAvailabilityRoster() {
     card.hidden = !(matchesQuery && matchesFilter);
     if (!card.hidden) visible++;
   });
-<<<<<<< HEAD
-  if (view === 'events') loadEvents(state.showHistory);
-  if (view === 'equipment') loadEquipment();
-  if (view === 'reports') renderReports();
-  if (view === 'qrgallery') loadQRGallery();
-=======
   const count = $('#availabilityCrewCount');
   if (count) count.textContent = `${visible} of ${cards.length} crew`;
   const empty = $('#availabilityRosterEmpty');
@@ -401,7 +385,6 @@ function renderCrew() {
       return `<article class="crew-admin-card"><div class="crew-admin-profile">${photo ? `<img src="${escapeHTML(photo)}" alt="${escapeHTML(person.name)}">` : '<span class="crew-avatar">AV</span>'}<div><h2>${escapeHTML(person.name)}</h2><span class="crew-profile-subtitle">${escapeHTML(person.role || 'Crew member')}${person.phone ? ` · ${escapeHTML(person.phone)}` : ''}</span><div class="crew-badges"><span class="status-chip ${person.active ? 'good' : 'warn'}">${person.active ? 'Active' : 'Inactive'}</span><span class="status-chip ${person.user_id ? 'good' : 'warn'}">${person.user_id ? 'Admin linked' : 'No login linked'}</span></div></div></div>
         <form class="crew-edit-form" data-crew-id="${escapeHTML(person.id)}" enctype="multipart/form-data"><label class="field">Name<input name="name" value="${escapeHTML(person.name)}" required></label><label class="field">Role<input name="role" value="${escapeHTML(person.role)}"></label><label class="field">Phone<input name="phone" value="${escapeHTML(person.phone)}"></label>${adminOptions(person.user_id || '')}${photoInput}${photo ? '<label class="toggle-label"><input name="removePhoto" type="checkbox" value="true"> Remove current photo</label>' : ''}<label class="toggle-label"><input name="active" type="checkbox" ${person.active ? 'checked' : ''}> Active for new event assignments</label><button class="button button-primary" type="submit">Save profile</button></form></article>`;
     }).join('') || '<div class="empty-state">No crew members yet.</div>'}</div>`;
->>>>>>> testing
 }
 
 async function loadEvents(completed = false) {
@@ -460,29 +443,11 @@ async function loadAllReportEvents() {
 
 async function loadEquipment() {
   try {
-<<<<<<< HEAD
-    const collected = [];
-    let offset = 0;
-    let total = 0;
-    while (true) {
-      const res = await api(`/api/equipment?limit=200&offset=${offset}`);
-      const items = res.equipment || res || [];
-      collected.push(...items);
-      total = typeof res.total === 'number' ? res.total : collected.length;
-      if (!res.hasMore) break;
-      offset += items.length || 200;
-      if (offset >= total) break;
-    }
-    state.equipment = collected;
-    state.equipmentTotal = total || collected.length;
-    const categories = await api('/api/categories');
-=======
     const query = new URLSearchParams({ limit: '50', offset: '0', ...(state.equipmentSearch ? { search: state.equipmentSearch } : {}) });
     const [equipRes, categories] = await Promise.all([api(`/api/equipment?${query}`), api('/api/categories')]);
     state.equipment = equipRes.equipment || equipRes; // backward compat
     state.equipmentTotal = equipRes.total ?? state.equipment.length;
     state.equipmentHasMore = Boolean(equipRes.hasMore);
->>>>>>> testing
     state.categories = categories;
     if (state.view === 'equipment') renderEquipment(state.equipmentSearch);
     if (state.currentEventId) renderEventDetail();
@@ -501,8 +466,6 @@ async function loadMoreEquipment() {
   } catch (error) { notify(error.message); }
 }
 
-<<<<<<< HEAD
-=======
 async function loadAllEquipmentForSort() {
   try {
     const collected = [];
@@ -524,7 +487,6 @@ async function loadAllEquipmentForSort() {
   } catch (error) { notify(error.message); }
 }
 
->>>>>>> testing
 async function loadQRGallery() {
   try {
     const collected = [];
@@ -542,11 +504,7 @@ async function loadQRGallery() {
     state.qrGallery = collected;
     state.qrGalleryTotal = total || collected.length;
     if (state.view === 'qrgallery') renderQRGallery();
-<<<<<<< HEAD
-  } catch (error) { notify(error.message); }
-=======
   } catch (error) { notify(error.message); if (state.view === 'qrgallery') $('#qrgalleryView').innerHTML = `<div class="empty-state"><strong>QR gallery could not be loaded.</strong><p>${escapeHTML(error.message)}</p><button class="button button-primary" data-view="qrgallery" type="button">Try again</button></div>`; }
->>>>>>> testing
 }
 
 function qrSvg(itemId) {
@@ -558,35 +516,6 @@ function qrSvg(itemId) {
 }
 
 function renderQRGallery(filter = '') {
-<<<<<<< HEAD
-  const visible = state.qrGallery
-    .filter((item) => `${item.id} ${item.name} ${item.category}`.toLowerCase().includes(filter.toLowerCase()));
-  const cards = visible.map((item) => {
-    const svg = qrSvg(item.id) || '';
-    const photo = item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" class="qr-card-photo" loading="lazy">` : '<span class="qr-card-photo">AV</span>';
-    return `<article class="qr-card">
-      <div class="qr-card-code">${svg}</div>
-      <span class="item-id">${escapeHTML(item.id)}</span>
-      <strong class="qr-card-name">${escapeHTML(item.name)}</strong>
-      <span class="qr-card-category">${escapeHTML(item.category)}</span>
-      <div class="qr-card-photo-wrap">${photo}</div>
-      <button class="qr-card-download" data-download-qr="${escapeHTML(item.id)}" type="button" title="Download ${escapeHTML(item.id)}.svg">↓ SVG</button>
-    </article>`;
-  }).join('');
-  $('#qrgalleryView').innerHTML = `
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">QR Gallery / 04</p>
-        <h1>QR Codes</h1>
-        <div class="event-meta"><span><b>${visible.length}</b> of ${state.qrGalleryTotal} codes</span></div>
-      </div>
-      <div class="event-toolbar">
-        <input id="qrGallerySearch" type="search" value="${escapeHTML(filter)}" placeholder="Search ID, name, or category" aria-label="Search QR gallery">
-        <button class="button button-dark" data-print-qr type="button">Print all</button>
-      </div>
-    </div>
-    ${visible.length ? `<div class="qr-gallery-grid">${cards}</div>` : `<div class="empty-state"><strong>No QR codes yet.</strong><p class="muted">Add equipment on the Equipment screen to generate QR codes.</p><button class="button button-primary" data-view="equipment" type="button">Go to Equipment</button></div>`}`;
-=======
   const normalizedFilter = filter.trim().toLowerCase();
   const visible = state.qrGallery.filter(item => `${item.id} ${item.name} ${item.category}`.toLowerCase().includes(normalizedFilter));
   const cards = visible.map(item => {
@@ -616,7 +545,6 @@ function renderQRGallery(filter = '') {
     <section class="qr-gallery-toolbar" aria-label="QR Gallery controls"><label class="qr-gallery-search"><span>Find equipment</span><input id="qrGallerySearch" type="search" value="${escapeHTML(filter)}" placeholder="Search by ID, name, or category" aria-label="Search QR gallery"></label><button class="button button-dark qr-print-button" data-print-qr type="button">Print all labels</button></section>
     ${visible.length ? `<div class="qr-gallery-grid">${cards}</div>` : empty}
   </div>`;
->>>>>>> testing
 }
 
 async function loadEventDetail(eventId) {
@@ -693,11 +621,7 @@ function renderEventDetail() {
     const missing = state.phase === 'post' && item.pre_scan_id && !item.post_scan_id;
     return `<article class="check-item ${hasIssue ? 'has-issue' : ''}">
       <div><span class="item-id">${escapeHTML(item.id)}</span><span class="item-name">${escapeHTML(item.name)}</span><span class="muted">${escapeHTML(item.category)}</span></div>
-<<<<<<< HEAD
-      <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? (state.phase === 'post' ? '<span class="status-chip good">In Use</span>' : '<span class="status-chip warn">Missing</span>') : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue · ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
-=======
       <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? (state.phase === 'post' ? '<span class="status-chip good">In Use</span>' : '<span class="status-chip warn">Missing</span>') : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue / ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
->>>>>>> testing
       <div class="scan-cell"><b>${state.phase === 'pre' ? (item.post_scanned_at ? 'Post returned' : 'Post pending') : (item.pre_scanned_at ? `Pre: ${escapeHTML(prettyTime(item.pre_scanned_at))}` : 'No pre scan')}</b>${item.post_condition && state.phase === 'pre' ? escapeHTML(item.post_condition) : ''}</div>
       <div class="check-actions">${issueScanId ? `<button class="button button-small" data-repair="${escapeHTML(item.id)}" data-scan-id="${issueScanId}" data-note="${escapeHTML(issueNote || '')}" type="button">+ Repair</button>` : ''}</div>
     </article>`;
@@ -717,17 +641,6 @@ function renderEventDetail() {
   const discrepancySection = canReview && discrepancies.length ? `<section class="discrepancy-event-section"><div class="page-head"><div><p class="eyebrow">Manager review</p><h2>Discrepancies</h2><p class="muted">Deployed items without a return scan require a manager decision.</p></div><span class="status-chip ${openDiscrepancies.length ? 'warn' : 'good'}">${openDiscrepancies.length} open</span></div>${openDiscrepancies.length ? `<div class="discrepancy-list">${openDiscrepancies.map(item => `<article class="discrepancy-card"><div class="discrepancy-info"><strong>${escapeHTML(item.equipment_id)} / ${escapeHTML(item.equipment_name)}</strong><span>${escapeHTML(item.category)} / Deployed ${escapeHTML(prettyTime(item.detected_at))}${item.returned_at ? ` / Returned ${escapeHTML(prettyTime(item.returned_at))}` : ' / Not returned'}</span></div><form class="discrepancy-review-form" data-event-id="${escapeHTML(event.id)}" data-equipment-id="${escapeHTML(item.equipment_id)}"><label class="field"><span>Review outcome</span><select name="resolution"><option value="CONFIRMED_LOST">Confirmed lost</option><option value="RETURNED_LATE">Returned late</option><option value="DATA_ENTRY_ERROR">Data entry error</option><option value="OTHER">Other</option></select></label><label class="field"><span>Manager note</span><textarea name="note" maxlength="1000" placeholder="Add context for the audit trail"></textarea></label><button class="button button-primary" type="submit">Resolve</button></form></article>`).join('')}</div>` : '<p class="muted">All discrepancies for this event have been reviewed.</p>'}${resolvedDiscrepancies.length ? `<details class="discrepancy-history"><summary>Resolved discrepancies (${resolvedDiscrepancies.length})</summary>${resolvedDiscrepancies.map(item => `<article><strong>${escapeHTML(item.equipment_id)} / ${escapeHTML(item.equipment_name)}</strong><span>${escapeHTML(item.resolution.replaceAll('_', ' '))} / ${escapeHTML(item.resolved_by_name || 'Manager')} / ${escapeHTML(prettyTime(item.resolved_at))}</span><p>${escapeHTML(item.resolution_note || 'No note added.')}</p></article>`).join('')}</details>` : ''}</section>` : '';
 
   $('#eventsView').innerHTML = `
-<<<<<<< HEAD
-    <div class="page-head">
-      <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">← All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>On-call:</b> ${escapeHTML(event.on_call_names || '—')} (${Number(event.on_call_count || 0)})</span><span><b>Package:</b> ${escapeHTML(event.client_package || '—')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || '—')}</span></div></div>
-      <div class="event-toolbar">${state.showHistory ? `<button class="button button-dark" data-print-event type="button">Print Event</button>` : `<button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">↓ Event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>`}</div>
-    </div>
-    <div class="event-summary"><div class="summary-item"><strong>${kit.filter((item) => item.pre_scan_id).length}/${kit.length}</strong><span>Pre complete</span></div><div class="summary-item"><strong>${kit.filter((item) => item.post_scan_id).length}/${kit.length}</strong><span>Post complete</span></div><div class="summary-item"><strong>${repairs.length}</strong><span>Repairs logged</span></div></div>
-    <div class="checklist-toolbar"><div class="phase-switch" role="group" aria-label="Checklist phase"><button class="phase-button ${state.phase === 'pre' ? 'active' : ''}" data-phase="pre" type="button">PRE / Load in</button><button class="phase-button ${state.phase === 'post' ? 'active' : ''}" data-phase="post" type="button">POST / Load out</button></div><span class="phase-count">${scannedCount} scanned · ${issueCount} flagged${missingCount ? ` · ${missingCount} missing` : ''}</span><button class="button button-small" data-undo-scan type="button" ${lastScan ? '' : 'disabled'}>↶ Undo last scan</button></div>
-    ${state.showHistory ? '' : `    <form id="scanForm" class="scan-panel">
-      <div class="field"><label for="scanId">Scan QR / enter equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001" required><button class="button button-primary" type="submit">Scan</button></div></div>
-      <button id="cameraButton" class="button button-dark" type="button">▣ Camera</button>
-=======
     <div class="page-head event-detail-head">
       <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>Organizer:</b> ${escapeHTML(event.organizer || 'N/A')}</span><span><b>AV Lead:</b> ${escapeHTML(event.av_lead || 'N/A')}</span><span><b>On-call crew:</b> ${Number(event.on_call_count || 0)}</span><span><b>Assigned crew members:</b> ${escapeHTML(assignedCrewNames)}</span><span><b>Package:</b> ${escapeHTML(event.client_package || 'N/A')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || 'N/A')}</span><span><b>Setup:</b> ${escapeHTML(event.setup_time || 'N/A')} / <b>Start:</b> ${escapeHTML(event.event_start_time || 'N/A')}</span></div></div>
       <div class="event-toolbar">${state.showHistory ? (canManage ? `<button class="button button-dark" data-print-event type="button">Print Event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a>` : '') : canManage ? `<button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>` : ''}</div>
@@ -741,20 +654,13 @@ function renderEventDetail() {
     ${state.showHistory || !canScan || ((event.completed || event.status === 'COMPLETED') && (state.phase !== 'post' || !hasPendingReturn)) ? '' : `    <form id="scanForm" class="scan-panel">
       <button id="cameraButton" class="button button-primary camera-scan-button" type="button">Scan QR with camera</button>
       <details class="manual-scan"><summary>Use a scanner or enter an equipment ID</summary><div class="field"><label for="scanId">Equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001" required><button class="button" type="submit">Record scan</button></div></div></details>
->>>>>>> testing
       <div class="scan-options">
         <label class="toggle-label"><input id="scanIssue" type="checkbox"> Flag issue</label>
         <div class="field scan-note" id="scanNoteWrap" hidden><label for="scanNote">Issue note</label><textarea id="scanNote" placeholder="What should the next person know?"></textarea></div>
         ${state.phase === 'post' ? `<div class="field condition-select"><label for="scanCondition">Return condition</label><select id="scanCondition"><option>Good</option><option>Needs repair</option><option>Faulty</option></select></div>` : ''}
       </div>
-<<<<<<< HEAD
-      <p class="mobile-scan-help">USB/Bluetooth scanners work here like a keyboard. Press Enter to record each scan.</p>
-    </form>
-`}
-=======
       <p class="mobile-scan-help">Use the camera to scan each QR label. The camera stays open for the next item. You can also use a USB/Bluetooth scanner or enter an ID.</p>
     </form>`}
->>>>>>> testing
     <div class="checklist">${rows}</div>
     <details class="scan-history"><summary>Scan activity and operator attribution</summary><div class="scan-history-list">${scans.map(scan => `<article><time>${escapeHTML(prettyTime(scan.scanned_at))}</time><span class="status-chip">${escapeHTML(scan.phase.toUpperCase())}</span><strong>${escapeHTML(scan.equipment_id)} / ${escapeHTML(scan.equipment_name || '')}</strong><span>${escapeHTML(scan.scanned_by || 'Unknown operator')}${scan.issue ? ` / Issue: ${escapeHTML(scan.note || 'Flagged')}` : ''}</span></article>`).join('') || '<p class="muted">No scans have been recorded.</p>'}</div></details>
     <section class="repair-list"><div class="page-head"><div><p class="eyebrow">Event record</p><h2>Repair log</h2></div></div>${repairRows || '<p class="muted">No repairs recorded for this event.</p>'}</section>`;
@@ -771,11 +677,7 @@ function renderEquipment(filter = state.equipmentSearch) {
       return direction * collator.compare(String(leftValue), String(rightValue)) || collator.compare(left.id, right.id);
     });
   $('#equipmentView').innerHTML = `
-<<<<<<< HEAD
-    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">＋ Category</button><button class="button button-dark" data-print-labels type="button">▦ Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx,.xls" hidden></div></div>
-=======
     <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">+ Category</button><button class="button button-dark" data-print-labels type="button">Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx,.xls" hidden></div></div>
->>>>>>> testing
     <div class="inventory-layout">
       <form id="equipmentForm" class="register-form" enctype="multipart/form-data">
         <h2>Add equipment</h2>
@@ -787,26 +689,15 @@ function renderEquipment(filter = state.equipmentSearch) {
         <div class="field"><label for="equipmentImage">Equipment image</label><div class="file-upload"><label class="file-upload-button" for="equipmentImage">Choose image</label><span id="equipmentImageFileName" class="file-upload-name" aria-live="polite">No image selected</span><input id="equipmentImage" class="file-upload-input" name="image" type="file" accept="image/png,image/jpeg,image/webp"></div><span class="muted">PNG, JPEG or WebP / max 5 MB</span></div>
         <button class="button button-primary" type="submit">+ Add to register</button>
       </form>
-<<<<<<< HEAD
-      <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control">Sort<select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="icon-button sort-direction" type="button" aria-label="Sort ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'}">${state.equipmentSortDirection === 'asc' ? '↑' : '↓'}</button><span class="status-chip">${state.equipmentTotal} assets</span></div><div class="equipment-list">${visible.map((item) => {
-=======
       <div><div class="register-tools"><input id="equipmentSearch" type="search" value="${escapeHTML(filter)}" placeholder="Search name, category, serial, tag, or ID" aria-label="Search equipment"><label class="sort-control"><span>Sort by</span><select id="equipmentSort"><option value="name" ${state.equipmentSort === 'name' ? 'selected' : ''}>Name</option><option value="category" ${state.equipmentSort === 'category' ? 'selected' : ''}>Category</option><option value="id" ${state.equipmentSort === 'id' ? 'selected' : ''}>ID</option><option value="serial_number" ${state.equipmentSort === 'serial_number' ? 'selected' : ''}>Serial</option><option value="asset_tag" ${state.equipmentSort === 'asset_tag' ? 'selected' : ''}>Asset tag</option><option value="last_used" ${state.equipmentSort === 'last_used' ? 'selected' : ''}>Last used</option></select></label><button id="equipmentSortDirection" class="button sort-direction" type="button" aria-label="Change sort to ${state.equipmentSortDirection === 'asc' ? 'descending' : 'ascending'} order">${state.equipmentSortDirection === 'asc' ? 'Ascending' : 'Descending'}</button><span class="status-chip">${state.equipmentTotal} assets</span></div><div class="equipment-list">${visible.map((item) => {
->>>>>>> testing
         const facts = [item.brand_model, item.serial_number && `S/N ${item.serial_number}`, item.asset_tag && `Tag ${item.asset_tag}`]
           .filter(Boolean).map(escapeHTML).join(' / ');
         const condition = item.inventory_condition?.split(':')[0];
         const needsAttention = item.status && !['In Use', 'Available'].includes(item.status);
         return `<article class="equipment-row"><div class="equipment-image">${item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" loading="lazy">` : '<span>AV</span>'}</div><span class="item-id">${escapeHTML(item.id)}<small class="asset-tag-label">${escapeHTML(item.asset_tag || '')}</small></span><div class="equipment-description"><strong>${escapeHTML(item.name)}</strong><span>${facts}</span></div><span class="category">${escapeHTML(item.category)}</span><div class="last-used"><span>Last used: ${escapeHTML(item.last_event_name || 'Never')}</span>${item.status ? `<span class="status-chip ${needsAttention ? 'warn' : 'good'}">${escapeHTML(item.status)}</span>` : ''}${condition ? `<span class="inventory-condition" title="${escapeHTML(item.inventory_condition)}">${escapeHTML(condition)}</span>` : ''}</div><div class="row-actions"><button class="button button-small" data-history="${escapeHTML(item.id)}" type="button">History</button><button class="button button-small" data-edit-equipment="${escapeHTML(item.id)}" type="button">Edit</button><button class="button button-small button-danger" data-delete-equipment="${escapeHTML(item.id)}" type="button">Delete</button></div></article>`;
-<<<<<<< HEAD
-      }).join('') || '<div class="empty-state">No matching equipment.</div>'}</div></div>
-    </div>
-    </div>`
-
-=======
       }).join('') || `<div class="empty-state"><strong>${state.equipmentSearch ? 'No matching equipment.' : 'No equipment registered yet.'}</strong><p>${state.equipmentSearch ? 'Try another search.' : 'Equipment added to the register will appear here.'}</p></div>`}</div>${state.equipmentHasMore ? '<div class="load-more-wrap"><button class="button" data-load-more-equipment type="button">Load more equipment</button></div>' : ''}</div>
     </div>
     </div>`;
->>>>>>> testing
 }
 
 function renderReports() {
@@ -872,12 +763,7 @@ async function submitScan(id) {
     if ($('#scanNoteWrap')) $('#scanNoteWrap').hidden = true;
     notify(`${scan.equipment_id} recorded at ${prettyTime(scan.scanned_at)}`);
     await loadEventDetail(state.currentEventId);
-<<<<<<< HEAD
-    if (state.eventDetail?.event?.completed) { state.showHistory = true; await loadEvents(true); }
-    $('#scanId')?.focus();
-=======
     if (!state.cameraStream) $('#scanId')?.focus();
->>>>>>> testing
   } catch (error) { notify(error.message); }
 }
 
@@ -973,11 +859,7 @@ function printEvent() {
       <header class="print-header">
         <div class="print-brand">AV Event Inventory</div>
         <h1>${escapeHTML(event.name)}</h1>
-<<<<<<< HEAD
-        <p class="print-meta">${escapeHTML(prettyDate(event.event_date))} · On-call: ${escapeHTML(event.on_call_names || '—')} (${Number(event.on_call_count || 0)}) · Package: ${escapeHTML(event.client_package || '—')} · Room: ${escapeHTML(event.function_room || '—')}</p>
-=======
         <p class="print-meta">${escapeHTML(prettyDate(event.event_date))} / On-call: ${escapeHTML(event.on_call_names || 'N/A')} (${Number(event.on_call_count || 0)}) / Package: ${escapeHTML(event.client_package || 'N/A')} / Room: ${escapeHTML(event.function_room || 'N/A')}</p>
->>>>>>> testing
       </header>
       <section class="print-summary">
         <div><strong>${preCount}/${kit.length}</strong><span>Pre scanned</span></div>
@@ -995,8 +877,6 @@ function printEvent() {
   window.print();
 }
 
-<<<<<<< HEAD
-=======
 function openEventEditDialog(event) {
   const adminOptions = state.users.filter(user => user.role === 'ADMIN' && user.active)
     .map(user => `<option value="${escapeHTML(user.id)}" ${event.scan_personnel_id === user.id ? 'selected' : ''}>${escapeHTML(user.display_name)}</option>`).join('');
@@ -1018,7 +898,6 @@ function openEventEditDialog(event) {
     </form></div>`);
 }
 
->>>>>>> testing
 document.addEventListener('click', async (event) => {
   const target = event.target.closest('button');
   if (!target) return;

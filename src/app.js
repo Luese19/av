@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
+﻿import { randomUUID, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import express from 'express';
 import cookieSession from 'cookie-session';
@@ -262,27 +262,6 @@ function eventRepairs(db, eventId) {
   }));
 }
 
-<<<<<<< HEAD
-function reconcileEventScans(db, eventId, phase) {
-  const expected = db.prepare('SELECT equipment_id FROM event_items WHERE event_id = ?').all(eventId).map((r) => r.equipment_id);
-  const scanned = new Set(db.prepare('SELECT DISTINCT equipment_id FROM scans WHERE event_id = ? AND phase = ?').all(eventId, phase).map((r) => r.equipment_id));
-  const missing = expected.filter((id) => !scanned.has(id));
-  const tx = db.transaction(() => {
-    const insert = db.prepare('INSERT INTO scan_discrepancies (event_id, equipment_id, phase, detected_at) VALUES (?, ?, ?, ?)');
-    const now = new Date().toISOString();
-    for (const id of missing) {
-      const existing = db.prepare(`SELECT 1 FROM scan_discrepancies WHERE event_id=? AND equipment_id=? AND phase=? AND resolved_at IS NULL`).get(eventId, id, phase);
-      if (!existing) insert.run(eventId, id, phase, now);
-    }
-    db.prepare(`
-      UPDATE scan_discrepancies SET resolved_at=?, resolution_note='auto-resolved on scan'
-      WHERE event_id=? AND phase=? AND resolved_at IS NULL
-        AND equipment_id IN (SELECT equipment_id FROM scans WHERE event_id=? AND phase=?)
-    `).run(now, eventId, phase, eventId, phase);
-  });
-  tx();
-  return missing;
-=======
 function ensureCompletedEventDiscrepancies(db, eventId = null) {
   const params = eventId ? [new Date().toISOString(), eventId] : [new Date().toISOString()];
   const eventFilter = eventId ? 'AND e.id = ?' : '';
@@ -311,7 +290,6 @@ function eventDiscrepancies(db, eventId) {
     WHERE d.event_id = ?
     ORDER BY equipment.category COLLATE NOCASE, equipment.name COLLATE NOCASE, equipment.id
   `).all(eventId);
->>>>>>> testing
 }
 
 export function createApp({
@@ -1188,33 +1166,8 @@ export function createApp({
     }
     const equipment = db.prepare('SELECT id, status FROM equipment WHERE id = ? AND archived = 0').get(equipmentId);
     if (!equipment) return res.status(404).json({ error: 'Equipment ID not found in the register.' });
-<<<<<<< HEAD
-
-    const existingScan = db.prepare(`
-      SELECT * FROM scans
-      WHERE event_id = ? AND equipment_id = ? AND phase = ?
-      ORDER BY id DESC LIMIT 1
-    `).get(event.id, equipmentId, phase);
-    if (existingScan) {
-      db.prepare('INSERT INTO audit_log (event_id, equipment_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(event.id, equipmentId, 'duplicate_scan_attempt', JSON.stringify({ phase }), new Date().toISOString());
-      return res.status(200).json({
-        id: existingScan.id,
-        event_id: existingScan.event_id,
-        equipment_id: existingScan.equipment_id,
-        phase: existingScan.phase,
-        scanned_at: existingScan.scanned_at,
-        issue: Boolean(existingScan.issue),
-        note: existingScan.note,
-        condition: existingScan.condition
-      });
-    }
-    
-    // Check for existing scan with same idempotency key
-=======
     if (phase === 'pre' && equipment.status === 'Lost') return res.status(409).json({ error: 'This item is marked lost and must be restored by an administrator before deployment.' });
 
->>>>>>> testing
     if (idempotencyKey) {
       const existing = db.prepare('SELECT * FROM scans WHERE idempotency_key = ?').get(idempotencyKey);
       if (existing) {
@@ -1445,101 +1398,15 @@ export function createApp({
     });
   });
 
-<<<<<<< HEAD
-  app.get('/api/events/:id/discrepancies', (req, res) => {
-    const event = requireEvent(db, req.params.id, res);
-    if (!event) return;
-    const rows = db.prepare(`
-      SELECT sd.*, e.name AS equipment_name
-      FROM scan_discrepancies sd JOIN equipment e ON e.id = sd.equipment_id
-      WHERE sd.event_id = ? AND sd.resolved_at IS NULL
-      ORDER BY sd.phase, sd.detected_at
-    `).all(event.id);
-    res.json({ discrepancies: rows });
-  });
-
-  app.post('/api/events/:id/discrepancies/:discrepancyId/resolve', (req, res) => {
-    const note = cleanText(req.body?.note, 500);
-    const result = db.prepare(`
-      UPDATE scan_discrepancies SET resolved_at=?, resolution_note=?, resolved_by=?
-      WHERE id=? AND event_id=?
-    `).run(new Date().toISOString(), note, 'admin', req.params.discrepancyId, req.params.id);
-    if (!result.changes) return res.status(404).json({ error: 'Discrepancy not found.' });
-    res.json({ resolved: true });
-  });
-
-  app.get('/api/alerts', (_req, res) => {
-    const rows = db.prepare(`SELECT * FROM alerts WHERE acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 100`).all();
-    res.json({ alerts: rows });
-  });
-
-  app.post('/api/alerts/:id/acknowledge', (req, res) => {
-    const result = db.prepare(`UPDATE alerts SET acknowledged_at=?, acknowledged_by=? WHERE id=?`)
-      .run(new Date().toISOString(), 'admin', req.params.id);
-    if (!result.changes) return res.status(404).json({ error: 'Alert not found.' });
-    res.json({ acknowledged: true });
-  });
-
-  app.post('/api/equipment/import', imageUpload.single('file'), async (req, res, next) => {
-    try {
-      if (!req.file) return res.status(400).json({ error: 'Excel file is required.' });
-      const { rows, errors } = await parseEquipmentWorkbook(req.file.buffer);
-      const createdAt = new Date().toISOString();
-      const imported = [];
-      const skipped = [];
-      const insert = db.prepare(`
-        INSERT INTO equipment (id, name, category, created_at, serial_number, asset_tag, company, asset_type, brand_model, department, assigned_to, inventory_condition, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const createMany = db.transaction(() => {
-        for (const row of rows) {
-          try {
-            const id = nextEquipmentId(db, row.category);
-            insert.run(id, row.name, row.category, createdAt, row.serialNumber || '', row.assetTag || '', row.company || '', row.assetType || '', row.brandModel || '', row.department || '', row.assignedTo || '', row.inventoryCondition || '', row.status || '');
-            db.prepare('INSERT OR IGNORE INTO categories (name, created_at) VALUES (?, ?)').run(row.category, createdAt);
-            imported.push({ id, name: row.name });
-          } catch (error) {
-            if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-              skipped.push({ name: row.name, reason: 'Duplicate serial number or asset tag.' });
-            } else {
-              throw error;
-            }
-          }
-        }
-      });
-      createMany();
-      res.json({ imported: imported.length, skipped: skipped.length + errors.length, errors: [...errors, ...skipped], firstId: imported[0]?.id });
-    } catch (error) {
-      return next(error);
-    }
-  });
-
-  app.get('/api/qr/gallery', (req, res) => {
-    const search = cleanText(req.query.search, 100);
-    const limit = Math.min(Number(req.query.limit) || 50, 200);
-    const offset = Number(req.query.offset) || 0;
-=======
   app.get('/api/qr/gallery', (req, res) => {
     const search = cleanText(req.query.search, 100);
     const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
     const offset = Math.max(0, Number(req.query.offset) || 0);
->>>>>>> testing
     const rows = db.prepare(`
       SELECT id, name, category, image_filename
       FROM equipment
       WHERE archived = 0
         AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
-<<<<<<< HEAD
-      ORDER BY category, name, id
-      LIMIT ? OFFSET ?
-    `).all(search, search, search, search, limit, offset);
-    const total = db.prepare(`
-      SELECT COUNT(*) AS c FROM equipment
-      WHERE archived = 0
-        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
-    `).get(search, search, search, search).c;
-    res.json({ qrGallery: rows, total, limit, offset, hasMore: offset + limit < total });
-=======
       ORDER BY category COLLATE NOCASE, name COLLATE NOCASE, id
       LIMIT ? OFFSET ?
     `).all(search, search, search, search, limit, offset);
@@ -1549,7 +1416,6 @@ export function createApp({
         AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
     `).get(search, search, search, search).count;
     res.json({ qrGallery: rows, total, limit, offset, hasMore: offset + rows.length < total });
->>>>>>> testing
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
