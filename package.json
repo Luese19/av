@@ -9,10 +9,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --env-file-if-exists=.env --watch src/server.js",
-<<<<<<< HEAD
-=======
     "migrate:supabase": "node --env-file-if-exists=.env src/migrate-sqlite-to-supabase.js",
->>>>>>> testing
     "rotate:secrets": "node src/rotate-secrets.js",
     "test": "node --test"
   },
