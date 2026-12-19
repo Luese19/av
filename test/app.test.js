@@ -33,6 +33,9 @@ test('frontend and QR libraries are served locally', async () => {
   const qrDecoder = await request(app).get('/vendor/jsqr/jsQR.js');
   const logo = await request(app).get('/marquis_logo_transparent_gold.png');
   assert.equal(page.status, 200);
+  assert.equal(page.headers['x-content-type-options'], 'nosniff');
+  assert.equal(page.headers['x-frame-options'], 'DENY');
+  assert.match(page.headers['content-security-policy'], /script-src 'self'/);
   assert.match(page.text, /marquis_logo_transparent_gold\.png/);
   assert.match(page.text, /\/vendor\/qrcode-generator\/qrcode\.js/);
   assert.equal(qrGenerator.status, 200);
@@ -41,6 +44,22 @@ test('frontend and QR libraries are served locally', async () => {
   assert.match(qrDecoder.text, /jsQR/);
   assert.equal(logo.status, 200);
   assert.match(logo.headers['content-type'], /image\/png/);
+});
+
+test('unsafe API requests reject foreign origins and admin diagnostics require Super Admin', async () => {
+  const crossSite = await agent.post('/api/events').set('Origin', 'https://attacker.example').send({ name: 'Injected', date: '2026-12-20' });
+  assert.equal(crossSite.status, 403);
+
+  const created = await agent.post('/api/admin/users').send({
+    username: 'security-admin', displayName: 'Security Admin', password: 'security-test-password', role: 'ADMIN'
+  });
+  assert.equal(created.status, 201);
+  const admin = request.agent(app);
+  const login = await admin.post('/api/login').send({ username: 'security-admin', password: 'security-test-password' });
+  assert.equal(login.status, 200);
+  const diagnostics = await admin.get('/api/admin/integrity');
+  assert.equal(diagnostics.status, 403);
+  await agent.delete(`/api/admin/users/${created.body.id}`);
 });
 
 test('bulk equipment, event scans, repairs, and CSV exports work together', async () => {
@@ -64,6 +83,10 @@ test('bulk equipment, event scans, repairs, and CSV exports work together', asyn
   });
   assert.equal(repairResponse.status, 201);
   assert.equal(repairResponse.body.needs_attention, false);
+  const returnScan = await agent.post(`/api/events/${eventId}/scans`).send({
+    equipmentId: 'AUD-001', phase: 'post', condition: 'Good'
+  });
+  assert.equal(returnScan.status, 201);
 
   const event = await agent.get(`/api/events/${eventId}`);
   assert.equal(event.body.kit.length, 1);
@@ -79,6 +102,10 @@ test('dates and post conditions are validated and archived equipment cannot be s
 
   const event = await agent.post('/api/events').send({ name: 'Condition validation', date: '2026-02-28' });
   assert.equal(event.status, 201);
+  const preScan = await agent.post(`/api/events/${event.body.id}/scans`).send({
+    equipmentId: 'AUD-001', phase: 'pre'
+  });
+  assert.equal(preScan.status, 201);
   const missingCondition = await agent.post(`/api/events/${event.body.id}/scans`).send({
     equipmentId: 'AUD-001', phase: 'post'
   });
@@ -229,6 +256,7 @@ test('categories, equipment serials, asset tags, and protected photos work end t
   assert.equal(bulkWithSerial.status, 400);
   await agent.delete(`/api/equipment/${item.id}`);
 });
+<<<<<<< HEAD
 
 test('QR gallery requires authentication', async () => {
   const response = await request(app).get('/api/qr/gallery');
@@ -331,3 +359,5 @@ test('QR gallery pagination respects limit and offset', async () => {
     for (const id of items) await agent.delete(`/api/equipment/${id}`);
   }
 });
+=======
+>>>>>>> testing

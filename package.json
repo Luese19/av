@@ -9,10 +9,15 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "dev": "node --env-file-if-exists=.env --watch src/server.js",
+<<<<<<< HEAD
+=======
+    "migrate:supabase": "node --env-file-if-exists=.env src/migrate-sqlite-to-supabase.js",
+>>>>>>> testing
     "rotate:secrets": "node src/rotate-secrets.js",
     "test": "node --test"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "better-sqlite3": "^12.2.0",
     "cookie-session": "^2.1.0",
     "exceljs": "^4.4.0",

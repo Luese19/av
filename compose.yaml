@@ -18,6 +18,7 @@ services:
       PORT: 3000
       DB_PATH: /data/av-inventory.sqlite
       UPLOAD_DIR: /data/uploads
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Asia/Manila}
       APP_PASSWORD_FILE: /run/secrets/app_password
       SESSION_SECRET_FILE: /run/secrets/session_secret
     secrets:

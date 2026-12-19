@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'node:test';
 import Database from 'better-sqlite3';
 import { closeDatabase, createDatabase, categoryPrefix, nextEquipmentId } from '../src/database.js';
