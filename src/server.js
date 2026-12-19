@@ -27,6 +27,10 @@ const host = process.env.HOST || (production ? '0.0.0.0' : '127.0.0.1');
 const server = app.listen(port, host, () => {
   console.log(`AV Event Inventory listening on port ${port}`);
 });
+server.headersTimeout = 15_000;
+server.requestTimeout = 120_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
 
 function shutdown() {
   server.close(() => {

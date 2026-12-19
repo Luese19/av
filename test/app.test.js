@@ -33,6 +33,9 @@ test('frontend and QR libraries are served locally', async () => {
   const qrDecoder = await request(app).get('/vendor/jsqr/jsQR.js');
   const logo = await request(app).get('/marquis_logo_transparent_gold.png');
   assert.equal(page.status, 200);
+  assert.equal(page.headers['x-content-type-options'], 'nosniff');
+  assert.equal(page.headers['x-frame-options'], 'DENY');
+  assert.match(page.headers['content-security-policy'], /script-src 'self'/);
   assert.match(page.text, /marquis_logo_transparent_gold\.png/);
   assert.match(page.text, /\/vendor\/qrcode-generator\/qrcode\.js/);
   assert.equal(qrGenerator.status, 200);
@@ -41,6 +44,22 @@ test('frontend and QR libraries are served locally', async () => {
   assert.match(qrDecoder.text, /jsQR/);
   assert.equal(logo.status, 200);
   assert.match(logo.headers['content-type'], /image\/png/);
+});
+
+test('unsafe API requests reject foreign origins and admin diagnostics require Super Admin', async () => {
+  const crossSite = await agent.post('/api/events').set('Origin', 'https://attacker.example').send({ name: 'Injected', date: '2026-12-20' });
+  assert.equal(crossSite.status, 403);
+
+  const created = await agent.post('/api/admin/users').send({
+    username: 'security-admin', displayName: 'Security Admin', password: 'security-test-password', role: 'ADMIN'
+  });
+  assert.equal(created.status, 201);
+  const admin = request.agent(app);
+  const login = await admin.post('/api/login').send({ username: 'security-admin', password: 'security-test-password' });
+  assert.equal(login.status, 200);
+  const diagnostics = await admin.get('/api/admin/integrity');
+  assert.equal(diagnostics.status, 403);
+  await agent.delete(`/api/admin/users/${created.body.id}`);
 });
 
 test('bulk equipment, event scans, repairs, and CSV exports work together', async () => {

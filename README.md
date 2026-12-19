@@ -32,6 +32,12 @@ The API enforces these permissions server-side. Navigation visibility is only a 
 
 Only Super Admins can manage accounts and choose roles. The system prevents demoting, deactivating, or deleting the last active Super Admin account.
 
+## Security controls
+
+Database queries use bound parameters; dynamic `IN` lists are built only from fixed placeholders and have input-size limits. The API limits JSON and multipart request sizes, checks same-origin request metadata for writes, uses a signed HttpOnly session cookie, rate-limits failed sign-ins, and sends a Content Security Policy and other browser security headers. Production cookies are Secure and HSTS is enabled when `NODE_ENV=production`.
+
+Deploy behind HTTPS, keep `APP_PASSWORD` and `SESSION_SECRET` in protected secret files, and restrict access to the SQLite database and upload directory to the service account. `trust proxy` is enabled for one trusted proxy in production; configure the app so untrusted clients cannot connect directly while spoofing proxy headers.
+
 ## Crew availability and scheduling
 
 Super Admins link each Admin login to one crew profile from **Crew → Linked Admin account**. An Admin can then use **Availability** to set repeating weekday hours and date-specific available or unavailable exceptions. An unlinked Admin sees an explanation and must ask a Super Admin to link their profile.
@@ -160,22 +166,6 @@ Store the backup off the server and verify it periodically. To update, preserve 
 - Use Undo last scan to remove the latest scan in the selected phase. It does not remove the item from the kit.
 - Log repairs from issue-flagged items. Repair records capture technician, time, issue, work, and whether attention is still needed.
 - Equipment history shows previous event scans and repairs. Event, register, and needs-attention CSV downloads are available in the app.
-
-## PDF Inventory Import
-
-The equipment rows transcribed from the supplied PDF are available through a guarded importer. Preview the 194 rows without changing the database:
-
-```sh
-npm run import:pdf -- --dry-run
-```
-
-To replace the current inventory, events, scans, and repair records with that dataset:
-
-```sh
-npm run import:pdf -- --replace
-```
-
-Replace mode creates a timestamped SQLite backup in `data/` before making changes. Generated system IDs remain separate from the PDF asset tags. Rows with a blank source category use `Uncategorized`, while their original blank category is preserved. The PDF text is OCR-derived; verify the `In Repair` status for asset tag `0213` against the original document.
 
 ## Notes
 

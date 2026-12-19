@@ -19,7 +19,7 @@ const allowedImageTypes = new Map([
 ]);
 const imageUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 }
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 40, fieldSize: 32 * 1024, parts: 42 }
 });
 
 async function saveEquipmentImage(file, uploadDirectory) {
@@ -93,6 +93,7 @@ function assignedCrewIds(db, eventId) {
 
 function validCrewIds(db, crewIds, eventId = null) {
   if (!crewIds.length) return true;
+  if (crewIds.length > 100 || new Set(crewIds).size !== crewIds.length) return false;
   const matches = db.prepare(`SELECT id FROM crew WHERE id IN (${crewIds.map(() => '?').join(',')}) AND (active = 1 OR EXISTS (SELECT 1 FROM event_crew WHERE event_crew.event_id = ? AND event_crew.crew_id = crew.id))`).all(...crewIds, eventId);
   return matches.length === crewIds.length;
 }
@@ -113,6 +114,7 @@ function timeInMinutes(value, fallback) {
 
 function crewSchedulingConflicts(db, { date, start, end, crewIds, excludeEventId = null }) {
   if (!crewIds.length || start == null || end == null) return [];
+  const crewIdSet = new Set(crewIds);
   const candidates = db.prepare(`
     SELECT e.id, e.name, e.setup_time, e.event_start_time, e.event_end_time,
       ec.crew_id, c.name AS crew_name
@@ -120,9 +122,9 @@ function crewSchedulingConflicts(db, { date, start, end, crewIds, excludeEventId
     JOIN event_crew ec ON ec.event_id = e.id
     JOIN crew c ON c.id = ec.crew_id
     WHERE e.event_date = ? AND e.status NOT IN ('CANCELLED', 'COMPLETED') AND e.id <> COALESCE(?, '')
-      AND ec.crew_id IN (${crewIds.map(() => '?').join(',')})
-  `).all(date, excludeEventId, ...crewIds);
+  `).all(date, excludeEventId);
   return candidates.filter(row => {
+    if (!crewIdSet.has(row.crew_id)) return false;
     const otherStart = timeInMinutes(row.setup_time, row.event_start_time);
     const otherEnd = timeInMinutes(row.event_end_time, row.event_start_time);
     return otherStart != null && otherEnd != null && start < otherEnd && otherStart < end;
@@ -302,6 +304,18 @@ export function createApp({
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', production ? 1 : false);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:");
+    if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
+  app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.use('/media', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
   app.use(express.json({ limit: '32kb' }));
   app.use(cookieSession({
     name: 'av.session',
@@ -320,6 +334,10 @@ export function createApp({
     const expected = Buffer.from(hash, 'hex');
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   };
+  const dummyPasswordHash = hashPassword(randomBytes(32).toString('hex'));
+  const loginAttempts = new Map();
+  const loginAttemptWindowMs = 10 * 60 * 1000;
+  const loginAttemptLimit = 10;
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
     const username = cleanText(process.env.SUPER_ADMIN_USERNAME || 'admin', 80).toLowerCase();
     db.prepare('INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -327,6 +345,18 @@ export function createApp({
   }
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'Cross-site request blocked.' });
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        const expected = new URL(`${req.protocol}://${req.get('host')}`).origin;
+        if (new URL(origin).origin !== expected) return res.status(403).json({ error: 'Cross-site request blocked.' });
+      } catch { return res.status(403).json({ error: 'Invalid request origin.' }); }
+    }
+    next();
+  });
   app.get('/api/session', (req, res) => {
     const current = req.session?.userId ? db.prepare('SELECT id, username, display_name, role FROM users WHERE id = ? AND active = 1').get(req.session.userId) : null;
     const user = current ? { id: current.id, username: current.username, displayName: current.display_name, role: current.role } : null;
@@ -335,9 +365,29 @@ export function createApp({
     res.json({ authenticated: Boolean(user), user });
   });
   app.post('/api/login', (req, res) => {
+    const now = Date.now();
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (loginAttempts.size > 10000) {
+      for (const [key, attempt] of loginAttempts) if (attempt.resetAt <= now) loginAttempts.delete(key);
+      while (loginAttempts.size > 10000) loginAttempts.delete(loginAttempts.keys().next().value);
+    }
+    let attempt = loginAttempts.get(ip);
+    if (!attempt || attempt.resetAt <= now) {
+      attempt = { count: 0, resetAt: now + loginAttemptWindowMs };
+      loginAttempts.set(ip, attempt);
+    }
+    if (attempt.count >= loginAttemptLimit) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((attempt.resetAt - now) / 1000))));
+      return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
+    }
+    attempt.count++;
     const username = cleanText(req.body?.username || (req.body?.password ? 'admin' : ''), 80);
+    const submittedPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (submittedPassword.length > 1024) return res.status(400).json({ error: 'Password is too long.' });
     const user = db.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(username);
-    if (!user || !verifyPassword(req.body?.password || '', user.password_hash)) return res.status(401).json({ error: 'Incorrect username or password.' });
+    const passwordMatches = verifyPassword(submittedPassword, user?.password_hash || dummyPasswordHash);
+    if (!user || !passwordMatches) return res.status(401).json({ error: 'Incorrect username or password.' });
+    loginAttempts.delete(ip);
     req.session = { userId: user.id, user: { id: user.id, username: user.username, displayName: user.display_name, role: user.role } };
     return res.json({ authenticated: true, user: req.session.user });
   });
@@ -668,6 +718,7 @@ export function createApp({
     if (['COMPLETED', 'CANCELLED'].includes(event.status)) return res.status(409).json({ error: 'Crew assignments are locked for completed or cancelled events.' });
     if (!Array.isArray(req.body?.assignments)) return res.status(400).json({ error: 'Provide an assignments array.' });
     const rawAssignments = req.body.assignments;
+    if (rawAssignments.length > 100) return res.status(400).json({ error: 'Assign no more than 100 crew members to one event.' });
     const crewIds = [...new Set(rawAssignments.map(item => cleanText(item?.crewId, 80)).filter(Boolean))];
     if (crewIds.length !== rawAssignments.length) return res.status(400).json({ error: 'Each crew member may be assigned only once.' });
     const overrides = [];
@@ -948,6 +999,7 @@ export function createApp({
     if (!['DRAFT', 'UPCOMING'].includes(status)) return res.status(400).json({ error: 'New events must be Draft or Upcoming.' });
     if (req.body?.onCallCrewIds !== undefined && !Array.isArray(req.body.onCallCrewIds)) return res.status(400).json({ error: 'Choose one or more crew members.' });
     const requestedCrewIds = Array.isArray(req.body?.onCallCrewIds) ? req.body.onCallCrewIds : (req.body?.onCallCrewId ? [req.body.onCallCrewId] : []);
+    if (requestedCrewIds.length > 100) return res.status(400).json({ error: 'Assign no more than 100 crew members to one event.' });
     const onCallCrewIds = [...new Set(requestedCrewIds.map(id => cleanText(id, 80)).filter(Boolean))];
     if (scanPersonnelId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(scanPersonnelId)) return res.status(400).json({ error: 'Equipment Scan Personnel must be an active Admin.' });
     if (!validCrewIds(db, onCallCrewIds)) return res.status(400).json({ error: 'One or more selected crew members are inactive or unavailable.' });
@@ -990,6 +1042,7 @@ export function createApp({
     const requestedCrewIds = Array.isArray(req.body?.onCallCrewIds) ? req.body.onCallCrewIds
       : req.body?.onCallCrewId !== undefined ? (req.body.onCallCrewId ? [req.body.onCallCrewId] : [])
         : assignedCrewIds(db, event.id);
+    if (requestedCrewIds.length > 100) return res.status(400).json({ error: 'Assign no more than 100 crew members to one event.' });
     const onCallCrewIds = [...new Set(requestedCrewIds.map(id => cleanText(id, 80)).filter(Boolean))];
     if (req.body?.availabilityOverrides !== undefined && !Array.isArray(req.body.availabilityOverrides)) return res.status(400).json({ error: 'Availability overrides must be an array.' });
     const availabilityOverrides = (req.body?.availabilityOverrides || []).map(item => ({ crewId: cleanText(item?.crewId, 80), reason: cleanText(item?.reason, 500) }));
@@ -1063,12 +1116,14 @@ export function createApp({
     if (mode === 'all') {
       ids = db.prepare('SELECT id FROM equipment WHERE archived = 0').all().map((row) => row.id);
     } else if (mode === 'categories' && Array.isArray(req.body.categories)) {
+      if (req.body.categories.length > 100) return res.status(400).json({ error: 'Choose no more than 100 categories at once.' });
       const categories = req.body.categories.map((value) => cleanText(value, 80)).filter(Boolean);
       if (categories.length) {
         ids = db.prepare(`SELECT id FROM equipment WHERE archived = 0 AND category IN (${categories.map(() => '?').join(',')})`)
           .all(...categories).map((row) => row.id);
       }
     } else if (mode === 'ids' && Array.isArray(req.body.ids)) {
+      if (req.body.ids.length > 500) return res.status(400).json({ error: 'Add no more than 500 equipment IDs at once.' });
       ids = [...new Set(req.body.ids.map((value) => cleanText(value, 32)).filter(Boolean))];
       const found = ids.length ? db.prepare(`SELECT id FROM equipment WHERE archived = 0 AND id IN (${ids.map(() => '?').join(',')})`)
         .all(...ids).map((row) => row.id) : [];
@@ -1299,7 +1354,7 @@ export function createApp({
     ]));
   });
 
-  app.get('/api/admin/integrity', requireAuthenticated, (req, res) => {
+  app.get('/api/admin/integrity', requireRole('SUPER_ADMIN'), (_req, res) => {
     const issues = [];
     const orphanScans = db.prepare(`
       SELECT COUNT(*) as c FROM scans 
