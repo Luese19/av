@@ -129,6 +129,96 @@ function crewSchedulingConflicts(db, { date, start, end, crewIds, excludeEventId
   });
 }
 
+function weekdayForDate(value) {
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(String(value || ''));
+  if (!match) return null;
+  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : parsed.getUTCDay();
+}
+
+function availabilityForCrew(db, crewId, { date, start, end }) {
+  const crew = db.prepare('SELECT id, name, role, active, user_id FROM crew WHERE id = ?').get(crewId);
+  if (!crew || !crew.active) return { crew_id: crewId, crew_name: crew?.name || '', status: 'INACTIVE', reason: 'Crew member is inactive.' };
+  if (!date || start == null || end == null || end <= start) return { crew_id: crewId, crew_name: crew.name, status: 'INCOMPLETE_EVENT', reason: 'Event setup and end times are required.' };
+  const weekday = weekdayForDate(date);
+  if (weekday == null) return { crew_id: crewId, crew_name: crew.name, status: 'INCOMPLETE_EVENT', reason: 'Event date is invalid.' };
+  const rules = db.prepare(`
+    SELECT * FROM crew_availability_rules WHERE crew_id = ? AND weekday = ?
+      AND (effective_from = '' OR effective_from <= ?)
+      AND (effective_until = '' OR effective_until >= ?)
+    ORDER BY start_time
+  `).all(crewId, weekday, date, date);
+  const overrides = db.prepare('SELECT * FROM crew_availability_overrides WHERE crew_id = ? AND event_date = ? ORDER BY start_time').all(crewId, date);
+  const blocked = overrides.filter(item => item.status === 'UNAVAILABLE').some(item => {
+    if (!item.start_time && !item.end_time) return true;
+    const blockStart = timeInMinutes(item.start_time);
+    const blockEnd = timeInMinutes(item.end_time);
+    return blockStart != null && blockEnd != null && start < blockEnd && blockStart < end;
+  });
+  if (blocked) return { crew_id: crew.id, crew_name: crew.name, status: 'UNAVAILABLE', reason: 'An unavailable date exception overlaps this event.' };
+  const intervals = [
+    ...rules.map(rule => [timeInMinutes(rule.start_time), timeInMinutes(rule.end_time)]),
+    ...overrides.filter(item => item.status === 'AVAILABLE').map(item => item.start_time && item.end_time
+      ? [timeInMinutes(item.start_time), timeInMinutes(item.end_time)] : [0, 1440])
+  ].filter(([from, to]) => from != null && to != null && to > from).sort((left, right) => left[0] - right[0]);
+  const hasSchedule = rules.length > 0 || overrides.length > 0;
+  if (!hasSchedule) return { crew_id: crew.id, crew_name: crew.name, status: 'NOT_SET', reason: 'No availability is recorded for this date.' };
+  let coveredUntil = start;
+  let partial = false;
+  for (const [from, to] of intervals) {
+    if (to <= coveredUntil || from > coveredUntil) {
+      if (from > start && from < end) partial = true;
+      continue;
+    }
+    coveredUntil = Math.max(coveredUntil, to);
+    if (coveredUntil >= end) return { crew_id: crew.id, crew_name: crew.name, status: 'AVAILABLE', reason: '' };
+  }
+  if (coveredUntil > start || partial || intervals.some(([from, to]) => from < end && to > start)) return { crew_id: crew.id, crew_name: crew.name, status: 'PARTIAL', reason: 'Availability does not cover the full event window.' };
+  return { crew_id: crew.id, crew_name: crew.name, status: 'UNAVAILABLE', reason: 'No available time covers the event window.' };
+}
+
+function eventSchedule(event) {
+  return {
+    date: event.event_date,
+    start: timeInMinutes(event.setup_time, event.event_start_time),
+    end: timeInMinutes(event.event_end_time, event.event_start_time)
+  };
+}
+
+function validateCrewAssignments(db, { event, crewIds, overrides = [], excludeEventId = null }) {
+  const schedule = eventSchedule(event);
+  if (crewIds.length && (schedule.start == null || schedule.end == null || schedule.end <= schedule.start)) {
+    return { error: 'A valid setup time, event start time, and event end time are required before assigning crew.' };
+  }
+  const conflicts = crewSchedulingConflicts(db, { date: schedule.date, start: schedule.start, end: schedule.end, crewIds, excludeEventId });
+  if (conflicts.length) return { error: 'Crew scheduling conflict.', conflicts: conflicts.map(item => ({ crewId: item.crew_id, crewName: item.crew_name, eventId: item.id, eventName: item.name })) };
+  const overrideById = new Map(overrides.map(item => [item.crewId, item.reason]));
+  const assignments = [];
+  const unavailable = [];
+  for (const crewId of crewIds) {
+    const availability = availabilityForCrew(db, crewId, schedule);
+    const reason = overrideById.get(crewId) || '';
+    const overridden = !['AVAILABLE', 'INACTIVE', 'INCOMPLETE_EVENT'].includes(availability.status) && Boolean(reason.trim());
+    if (availability.status !== 'AVAILABLE' && !overridden) unavailable.push(availability);
+    assignments.push({ crew_id: crewId, availability_override: overridden ? 1 : 0, override_reason: overridden ? reason.trim().slice(0, 500) : '' });
+  }
+  if (unavailable.length) return { error: 'Some crew members are not available for the full event window.', unavailable };
+  return { assignments };
+}
+
+function saveEventCrewAssignments(db, { eventId, assignments, assignedBy }) {
+  const save = db.transaction(() => {
+    db.prepare('DELETE FROM event_crew WHERE event_id = ?').run(eventId);
+    const insert = db.prepare(`
+      INSERT INTO event_crew (event_id, crew_id, assigned_at, assigned_by_user_id, availability_override, override_reason)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const assignedAt = new Date().toISOString();
+    for (const assignment of assignments) insert.run(eventId, assignment.crew_id, assignedAt, assignedBy, assignment.availability_override, assignment.override_reason);
+  });
+  save();
+}
+
 function eventChecklist(db, eventId) {
   return db.prepare(`
     SELECT equipment.id, equipment.name, equipment.category,
@@ -167,6 +257,36 @@ function eventRepairs(db, eventId) {
     ...repair,
     needs_attention: Boolean(repair.needs_attention)
   }));
+}
+
+function ensureCompletedEventDiscrepancies(db, eventId = null) {
+  const params = eventId ? [new Date().toISOString(), eventId] : [new Date().toISOString()];
+  const eventFilter = eventId ? 'AND e.id = ?' : '';
+  db.prepare(`
+    INSERT OR IGNORE INTO inventory_discrepancies (event_id, equipment_id, detected_at, updated_at)
+    SELECT scans.event_id, scans.equipment_id, MAX(scans.scanned_at), ?
+    FROM scans
+    JOIN events e ON e.id = scans.event_id
+    WHERE e.status = 'COMPLETED' ${eventFilter}
+      AND scans.phase = 'pre'
+      AND NOT EXISTS (
+        SELECT 1 FROM scans returned
+        WHERE returned.event_id = scans.event_id AND returned.equipment_id = scans.equipment_id AND returned.phase = 'post'
+      )
+    GROUP BY scans.event_id, scans.equipment_id
+  `).run(...params);
+}
+
+function eventDiscrepancies(db, eventId) {
+  return db.prepare(`
+    SELECT d.event_id, d.equipment_id, equipment.name AS equipment_name, equipment.category,
+      d.detected_at, d.resolution, d.resolution_note, d.resolved_by_name, d.resolved_at,
+      (SELECT MAX(scanned_at) FROM scans WHERE event_id = d.event_id AND equipment_id = d.equipment_id AND phase = 'post') AS returned_at
+    FROM inventory_discrepancies d
+    JOIN equipment ON equipment.id = d.equipment_id
+    WHERE d.event_id = ?
+    ORDER BY equipment.category COLLATE NOCASE, equipment.name COLLATE NOCASE, equipment.id
+  `).all(eventId);
 }
 
 export function createApp({
@@ -242,7 +362,11 @@ export function createApp({
     if (!event) return res.status(404).json({ error: 'Event not found.' });
     if (req.session.user.role === 'SUPER_ADMIN') return next();
     if (req.session.user.role !== 'ADMIN' || event.scan_personnel_id !== req.session.userId) return res.status(403).json({ error: 'This event is not assigned to you for equipment scans.' });
-    if (event.completed || event.status === 'CANCELLED') return res.status(409).json({ error: 'Completed or cancelled events are read-only.' });
+    const scanKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    const scanEquipmentId = cleanText(req.body?.equipmentId, 32).toUpperCase();
+    const retry = req.method === 'POST' && scanKey && Boolean(db.prepare('SELECT 1 FROM scans WHERE idempotency_key = ? AND event_id = ? AND equipment_id = ? AND phase = ?').get(scanKey, event.id, scanEquipmentId, req.body?.phase));
+    const lateReturn = req.method === 'POST' && req.body?.phase === 'post' && (retry || Boolean(db.prepare("SELECT 1 FROM scans pre WHERE pre.event_id = ? AND pre.equipment_id = ? AND pre.phase = 'pre' AND NOT EXISTS (SELECT 1 FROM scans post WHERE post.event_id = pre.event_id AND post.equipment_id = pre.equipment_id AND post.phase = 'post')").get(event.id, scanEquipmentId)));
+    if (event.status === 'CANCELLED' || ((event.completed || event.status === 'COMPLETED') && !lateReturn)) return res.status(409).json({ error: 'Completed or cancelled events are read-only, except for recording a return that needs review.' });
     next();
   };
 
@@ -261,8 +385,9 @@ export function createApp({
   });
 
   app.get('/api/notifications', (req, res) => {
-    const notifications = db.prepare('SELECT id, event_id, type, message, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(req.session.userId);
-    res.json({ notifications, unreadCount: notifications.filter(item => !item.read_at).length });
+    const notifications = db.prepare('SELECT id, event_id, type, message, created_at FROM notifications WHERE user_id = ? AND read_at IS NULL ORDER BY created_at DESC LIMIT 50').all(req.session.userId);
+    const unreadCount = db.prepare('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND read_at IS NULL').get(req.session.userId).count;
+    res.json({ notifications, unreadCount });
   });
   app.post('/api/notifications/:id/read', (req, res) => {
     const result = db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL')
@@ -302,20 +427,29 @@ export function createApp({
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found.' });
     const role = req.body?.role === undefined ? user.role : cleanText(req.body?.role, 20).toUpperCase();
-    const active = req.body?.active === undefined ? user.active : (req.body?.active === false || req.body?.active === 0 ? 0 : 1);
+    const activeValue = req.body?.active;
+    if (activeValue !== undefined && ![true, false, 1, 0].includes(activeValue)) return res.status(400).json({ error: 'Active must be true or false.' });
+    const active = activeValue === undefined ? user.active : Number(Boolean(activeValue));
     if (!['USER', 'ADMIN', 'SUPER_ADMIN'].includes(role)) return res.status(400).json({ error: 'Select a valid role.' });
     if (user.id === req.session.userId && (!active || role !== 'SUPER_ADMIN')) return res.status(400).json({ error: 'You cannot deactivate or demote your own account.' });
-    db.prepare('UPDATE users SET role = ?, active = ? WHERE id = ?').run(role, active, user.id);
-    if (req.body?.password) {
-      if (String(req.body.password).length < 12) return res.status(400).json({ error: 'Password must be at least 12 characters.' });
-      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), user.id);
+    if (user.role === 'SUPER_ADMIN' && (role !== 'SUPER_ADMIN' || !active)) {
+      const activeSuperAdmins = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'SUPER_ADMIN' AND active = 1").get().count;
+      if (activeSuperAdmins <= 1) return res.status(409).json({ error: 'At least one active Super Admin account must remain.' });
     }
+    if (req.body?.password !== undefined && req.body.password !== '' && String(req.body.password).length < 12) return res.status(400).json({ error: 'Password must be at least 12 characters.' });
+    const passwordHash = req.body?.password ? hashPassword(req.body.password) : null;
+    const updateUser = db.transaction(() => {
+      db.prepare('UPDATE users SET role = ?, active = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?').run(role, active, passwordHash, user.id);
+      if (role !== 'ADMIN' || !active) db.prepare('UPDATE crew SET user_id = NULL WHERE user_id = ?').run(user.id);
+    });
+    updateUser();
     res.json({ ok: true });
   });
   app.delete('/api/admin/users/:id', requireRole('SUPER_ADMIN'), (req, res) => {
-    const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id);
+    const user = db.prepare('SELECT id, role, active FROM users WHERE id = ?').get(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found.' });
     if (user.id === req.session.userId) return res.status(400).json({ error: 'You cannot delete your own account.' });
+    if (user.role === 'SUPER_ADMIN' && user.active && db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'SUPER_ADMIN' AND active = 1").get().count <= 1) return res.status(409).json({ error: 'At least one active Super Admin account must remain.' });
     const removeUser = db.transaction(() => {
       db.prepare('UPDATE events SET scan_personnel_id = NULL WHERE scan_personnel_id = ?').run(user.id);
       return db.prepare('DELETE FROM users WHERE id = ?').run(user.id).changes;
@@ -327,11 +461,14 @@ export function createApp({
   app.post('/api/admin/crew', requireRole('SUPER_ADMIN'), imageUpload.single('photo'), async (req, res, next) => {
     const name = cleanText(req.body?.name, 120);
     if (!name) return res.status(400).json({ error: 'Crew name is required.' });
+    const userId = cleanText(req.body?.userId, 80) || null;
+    if (userId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(userId)) return res.status(400).json({ error: 'Linked account must be an active Admin.' });
+    if (userId && db.prepare('SELECT 1 FROM crew WHERE user_id = ?').get(userId)) return res.status(409).json({ error: 'This Admin account is already linked to a crew profile.' });
     let photoFilename;
     try {
       photoFilename = await saveEquipmentImage(req.file, uploadDirectory);
-      const crewMember = { id: randomUUID(), name, role: cleanText(req.body?.role, 80), phone: cleanText(req.body?.phone, 40), photo_url: photoFilename || '', created_at: new Date().toISOString(), active: 1 };
-      db.prepare('INSERT INTO crew (id, name, role, phone, photo_url, created_at, active) VALUES (?, ?, ?, ?, ?, ?, 1)').run(crewMember.id, crewMember.name, crewMember.role, crewMember.phone, crewMember.photo_url, crewMember.created_at);
+      const crewMember = { id: randomUUID(), user_id: userId, name, role: cleanText(req.body?.role, 80), phone: cleanText(req.body?.phone, 40), photo_url: photoFilename || '', created_at: new Date().toISOString(), active: 1 };
+      db.prepare('INSERT INTO crew (id, user_id, name, role, phone, photo_url, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').run(crewMember.id, crewMember.user_id, crewMember.name, crewMember.role, crewMember.phone, crewMember.photo_url, crewMember.created_at);
       res.status(201).json(crewMember);
     } catch (error) {
       if (photoFilename) await removeUnusedCrewPhoto(db, uploadDirectory, photoFilename).catch(() => {});
@@ -345,14 +482,17 @@ export function createApp({
     const role = req.body?.role === undefined ? existing.role : cleanText(req.body.role, 80);
     const phone = req.body?.phone === undefined ? existing.phone : cleanText(req.body.phone, 40);
     const active = req.body?.active === undefined ? existing.active : ([false, 0, '0', 'false'].includes(req.body.active) ? 0 : 1);
+    const userId = req.body?.userId === undefined ? existing.user_id : (cleanText(req.body.userId, 80) || null);
     if (!name) return res.status(400).json({ error: 'Crew member name is required.' });
+    if (userId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(userId)) return res.status(400).json({ error: 'Linked account must be an active Admin.' });
+    if (userId && db.prepare('SELECT 1 FROM crew WHERE user_id = ? AND id <> ?').get(userId, existing.id)) return res.status(409).json({ error: 'This Admin account is already linked to a crew profile.' });
     let photoFilename;
     try {
       photoFilename = await saveEquipmentImage(req.file, uploadDirectory);
       const storedPhoto = photoFilename || (req.body?.removePhoto === 'true' ? '' : existing.photo_url);
-      db.prepare('UPDATE crew SET name = ?, role = ?, phone = ?, photo_url = ?, active = ? WHERE id = ?').run(name, role, phone, storedPhoto, active, existing.id);
+      db.prepare('UPDATE crew SET user_id = ?, name = ?, role = ?, phone = ?, photo_url = ?, active = ? WHERE id = ?').run(userId, name, role, phone, storedPhoto, active, existing.id);
       if (storedPhoto !== existing.photo_url) await removeUnusedCrewPhoto(db, uploadDirectory, existing.photo_url);
-      res.json({ ...existing, name, role, phone, photo_url: storedPhoto, active });
+      res.json({ ...existing, user_id: userId, name, role, phone, photo_url: storedPhoto, active });
     } catch (error) {
       if (photoFilename) await removeUnusedCrewPhoto(db, uploadDirectory, photoFilename).catch(() => {});
       next(error);
@@ -362,16 +502,228 @@ export function createApp({
     res.json({ deactivated: db.prepare('UPDATE crew SET active = 0 WHERE id = ?').run(req.params.id).changes > 0 });
   });
 
+  // Default-deny policy for routes that do not have their own narrower requireRole check.
+  // SUPER_ADMIN remains subject to those route-level checks (e.g. scoped resource ownership).
   app.use('/api', (req, res, next) => {
     const role = req.session.user.role;
     if (role === 'SUPER_ADMIN') return next();
-    if (req.method !== 'GET' && !(req.method === 'POST' && /^\/notifications\/[^/]+\/read$/.test(req.path)) && !(role === 'ADMIN' && req.method === 'POST' && /^\/events\/[^/]+\/scans$/.test(req.path)) && !(role === 'ADMIN' && req.method === 'DELETE' && /^\/events\/[^/]+\/scans\/latest$/.test(req.path))) return res.status(403).json({ error: 'This action requires Super Admin access.' });
-    if (['/reports/attention.csv', '/equipment/export.csv'].includes(req.path) || req.path.endsWith('.csv') || req.path.startsWith('/admin/')) return res.status(403).json({ error: 'This function requires Super Admin access.' });
-    if (role === 'ADMIN' && req.method === 'GET' && !req.path.startsWith('/events') && req.path !== '/notifications' && req.path !== '/dashboard/summary') return res.status(403).json({ error: 'This page is not available for Admin accounts.' });
-    if ((role === 'USER') && (req.method === 'GET') && (req.path.startsWith('/qr/') && req.path !== '/qr/gallery' || req.path === '/alerts' || req.path.startsWith('/equipment/') && req.path.endsWith('/history'))) return res.status(403).json({ error: 'This function is not available for your role.' });
-    if (role === 'ADMIN' && req.method === 'POST' && /^\/events\/[^/]+\/scans$/.test(req.path)) return requireAssignedEvent(req, res, next);
-    if (role === 'ADMIN' && req.method === 'DELETE' && /^\/events\/[^/]+\/scans\/latest$/.test(req.path)) return requireAssignedEvent(req, res, next);
-    next();
+    const path = req.path;
+    const method = req.method;
+    const is = (verb, pattern) => method === verb && pattern.test(path);
+    const commonRead = is('GET', /^\/(?:categories|equipment|events|events\/[^/]+|qr\/gallery|notifications|dashboard\/summary)$/);
+    if (role === 'USER' && (commonRead || is('POST', /^\/notifications\/[^/]+\/read$/))) return next();
+    const ownAvailability = is('GET', /^\/availability\/me$/) || is('POST', /^\/availability\/me\/(?:rules|overrides)$/) || (['PUT', 'DELETE'].includes(method) && /^\/availability\/me\/(?:rules|overrides)\/[^/]+$/.test(path));
+    if (role === 'ADMIN' && (commonRead || is('POST', /^\/notifications\/[^/]+\/read$/) || is('GET', /^\/review\/discrepancies$/) || is('PUT', /^\/review\/discrepancies\/[^/]+\/[^/]+$/) || ownAvailability)) return next();
+    if (role === 'ADMIN' && (is('POST', /^\/events\/[^/]+\/scans$/) || is('DELETE', /^\/events\/[^/]+\/scans\/latest$/))) return requireAssignedEvent(req, res, next);
+    return res.status(403).json({ error: 'You do not have permission to perform this action.' });
+  });
+
+  const localDateIsValid = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  const availabilityAudit = (req, action, details) => db.prepare('INSERT INTO audit_log (user_id, action, details, created_at) VALUES (?, ?, ?, ?)')
+    .run(req.session.userId, action, JSON.stringify(details), new Date().toISOString());
+  const ownCrewProfile = (req, res) => {
+    const crew = db.prepare('SELECT * FROM crew WHERE user_id = ? AND active = 1').get(req.session.userId);
+    if (!crew) res.status(409).json({ error: 'Your Admin account is not linked to an active crew profile. Ask a Super Admin to link it.' });
+    return crew;
+  };
+  const validateAvailabilityRule = (body) => {
+    const weekday = Number(body?.weekday);
+    const startTime = cleanText(body?.startTime, 5);
+    const endTime = cleanText(body?.endTime, 5);
+    const effectiveFrom = cleanText(body?.effectiveFrom, 10);
+    const effectiveUntil = cleanText(body?.effectiveUntil, 10);
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || timeInMinutes(startTime) == null || timeInMinutes(endTime) == null || timeInMinutes(endTime) <= timeInMinutes(startTime)) return { error: 'Choose a weekday and a valid start and end time.' };
+    if ((effectiveFrom && !localDateIsValid(effectiveFrom)) || (effectiveUntil && !localDateIsValid(effectiveUntil)) || (effectiveFrom && effectiveUntil && effectiveUntil < effectiveFrom)) return { error: 'Choose a valid effective date range.' };
+    return { weekday, startTime, endTime, effectiveFrom, effectiveUntil };
+  };
+  const validateAvailabilityOverride = (body) => {
+    const eventDate = cleanText(body?.eventDate, 10);
+    const startTime = cleanText(body?.startTime, 5);
+    const endTime = cleanText(body?.endTime, 5);
+    const status = cleanText(body?.status, 20).toUpperCase();
+    if (!localDateIsValid(eventDate) || !['AVAILABLE', 'UNAVAILABLE'].includes(status)) return { error: 'Choose a valid date and availability status.' };
+    if (Boolean(startTime) !== Boolean(endTime) || (startTime && (timeInMinutes(startTime) == null || timeInMinutes(endTime) == null || timeInMinutes(endTime) <= timeInMinutes(startTime)))) return { error: 'Set both times for a valid time range, or leave both blank for the full day.' };
+    return { eventDate, startTime, endTime, status, note: cleanText(body?.note, 500) };
+  };
+  const saveOwnAvailabilityRule = (req, res, existingId = null) => {
+    const crew = ownCrewProfile(req, res);
+    if (!crew) return;
+    const values = validateAvailabilityRule(req.body);
+    if (values.error) return res.status(400).json({ error: values.error });
+    const existing = existingId ? db.prepare('SELECT * FROM crew_availability_rules WHERE id = ? AND crew_id = ?').get(existingId, crew.id) : null;
+    if (existingId && !existing) return res.status(404).json({ error: 'Availability rule not found.' });
+    const conflicts = db.prepare('SELECT * FROM crew_availability_rules WHERE crew_id = ? AND weekday = ? AND id <> ?').all(crew.id, values.weekday, existingId || '');
+    const from = values.effectiveFrom || '0000-00-00';
+    const until = values.effectiveUntil || '9999-99-99';
+    const overlaps = conflicts.some(rule => {
+      const oldFrom = rule.effective_from || '0000-00-00';
+      const oldUntil = rule.effective_until || '9999-99-99';
+      return from <= oldUntil && oldFrom <= until && timeInMinutes(values.startTime) < timeInMinutes(rule.end_time) && timeInMinutes(rule.start_time) < timeInMinutes(values.endTime);
+    });
+    if (overlaps) return res.status(409).json({ error: 'This rule overlaps another weekly availability window.' });
+    const now = new Date().toISOString();
+    const id = existingId || randomUUID();
+    if (existing) db.prepare('UPDATE crew_availability_rules SET weekday=?, start_time=?, end_time=?, effective_from=?, effective_until=?, updated_at=? WHERE id=? AND crew_id=?')
+      .run(values.weekday, values.startTime, values.endTime, values.effectiveFrom, values.effectiveUntil, now, id, crew.id);
+    else db.prepare('INSERT INTO crew_availability_rules (id, crew_id, weekday, start_time, end_time, effective_from, effective_until, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, crew.id, values.weekday, values.startTime, values.endTime, values.effectiveFrom, values.effectiveUntil, now, now);
+    availabilityAudit(req, existing ? 'availability_rule_updated' : 'availability_rule_created', { crew_id: crew.id, ...values, rule_id: id });
+    res.status(existing ? 200 : 201).json({ id, crew_id: crew.id, ...values, updated_at: now });
+  };
+  const saveOwnAvailabilityOverride = (req, res, existingId = null) => {
+    const crew = ownCrewProfile(req, res);
+    if (!crew) return;
+    const values = validateAvailabilityOverride(req.body);
+    if (values.error) return res.status(400).json({ error: values.error });
+    const existing = existingId ? db.prepare('SELECT * FROM crew_availability_overrides WHERE id = ? AND crew_id = ?').get(existingId, crew.id) : null;
+    if (existingId && !existing) return res.status(404).json({ error: 'Availability exception not found.' });
+    const others = db.prepare('SELECT * FROM crew_availability_overrides WHERE crew_id = ? AND event_date = ? AND id <> ?').all(crew.id, values.eventDate, existingId || '');
+    const range = item => item.start_time && item.end_time ? [timeInMinutes(item.start_time), timeInMinutes(item.end_time)] : [0, 1440];
+    const [start, end] = range(values);
+    if (others.some(item => { const [oldStart, oldEnd] = range(item); return start < oldEnd && oldStart < end; })) return res.status(409).json({ error: 'This exception overlaps another date-specific availability entry.' });
+    const now = new Date().toISOString();
+    const id = existingId || randomUUID();
+    if (existing) db.prepare('UPDATE crew_availability_overrides SET event_date=?, start_time=?, end_time=?, status=?, note=?, updated_at=? WHERE id=? AND crew_id=?')
+      .run(values.eventDate, values.startTime, values.endTime, values.status, values.note, now, id, crew.id);
+    else db.prepare('INSERT INTO crew_availability_overrides (id, crew_id, event_date, start_time, end_time, status, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, crew.id, values.eventDate, values.startTime, values.endTime, values.status, values.note, now, now);
+    availabilityAudit(req, existing ? 'availability_override_updated' : 'availability_override_created', { crew_id: crew.id, ...values, override_id: id });
+    res.status(existing ? 200 : 201).json({ id, crew_id: crew.id, ...values, updated_at: now });
+  };
+
+  app.get('/api/availability/me', requireRole('ADMIN'), (req, res) => {
+    const crew = ownCrewProfile(req, res);
+    if (!crew) return;
+    const rules = db.prepare('SELECT * FROM crew_availability_rules WHERE crew_id = ? ORDER BY weekday, start_time').all(crew.id);
+    const overrides = db.prepare('SELECT * FROM crew_availability_overrides WHERE crew_id = ? ORDER BY event_date, start_time').all(crew.id);
+    const events = db.prepare(`SELECT events.id, events.name, events.event_date, events.setup_time, events.event_start_time, events.event_end_time, events.function_room, events.status
+      FROM events JOIN event_crew ON event_crew.event_id = events.id
+      WHERE event_crew.crew_id = ? AND events.status NOT IN ('COMPLETED', 'CANCELLED') AND events.event_date >= ?
+      ORDER BY events.event_date, events.setup_time`).all(crew.id, todayInAppTimezone());
+    res.json({ crew: { id: crew.id, name: crew.name, role: crew.role }, timezone: process.env.APP_TIME_ZONE || 'Asia/Manila', rules, overrides, events });
+  });
+  app.post('/api/availability/me/rules', requireRole('ADMIN'), (req, res) => saveOwnAvailabilityRule(req, res));
+  app.put('/api/availability/me/rules/:id', requireRole('ADMIN'), (req, res) => saveOwnAvailabilityRule(req, res, req.params.id));
+  app.delete('/api/availability/me/rules/:id', requireRole('ADMIN'), (req, res) => {
+    const crew = ownCrewProfile(req, res); if (!crew) return;
+    const result = db.prepare('DELETE FROM crew_availability_rules WHERE id = ? AND crew_id = ?').run(req.params.id, crew.id);
+    if (!result.changes) return res.status(404).json({ error: 'Availability rule not found.' });
+    availabilityAudit(req, 'availability_rule_deleted', { crew_id: crew.id, rule_id: req.params.id });
+    res.json({ deleted: true });
+  });
+  app.post('/api/availability/me/overrides', requireRole('ADMIN'), (req, res) => saveOwnAvailabilityOverride(req, res));
+  app.put('/api/availability/me/overrides/:id', requireRole('ADMIN'), (req, res) => saveOwnAvailabilityOverride(req, res, req.params.id));
+  app.delete('/api/availability/me/overrides/:id', requireRole('ADMIN'), (req, res) => {
+    const crew = ownCrewProfile(req, res); if (!crew) return;
+    const result = db.prepare('DELETE FROM crew_availability_overrides WHERE id = ? AND crew_id = ?').run(req.params.id, crew.id);
+    if (!result.changes) return res.status(404).json({ error: 'Availability exception not found.' });
+    availabilityAudit(req, 'availability_override_deleted', { crew_id: crew.id, override_id: req.params.id });
+    res.json({ deleted: true });
+  });
+
+  const appTimezone = () => process.env.APP_TIME_ZONE || 'Asia/Manila';
+  const todayInAppTimezone = () => new Intl.DateTimeFormat('en-CA', { timeZone: appTimezone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  app.get('/api/admin/crew-availability', requireRole('SUPER_ADMIN'), (req, res) => {
+    const today = todayInAppTimezone();
+    const from = cleanText(req.query.from, 10) || today;
+    const rawTo = cleanText(req.query.to, 10);
+    const to = rawTo || new Date(Date.parse(`${today}T12:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10);
+    if (!localDateIsValid(from) || !localDateIsValid(to) || to < from || new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`) > 90 * 86400000) return res.status(400).json({ error: 'Choose a valid date range of up to 90 days.' });
+    const crew = db.prepare(`SELECT crew.id, crew.user_id, crew.name, crew.role, crew.phone, crew.active,
+      users.display_name AS admin_name, users.active AS admin_active
+      FROM crew LEFT JOIN users ON users.id = crew.user_id
+      ORDER BY crew.active DESC, crew.name COLLATE NOCASE`).all();
+    const result = crew.map(person => ({
+      ...person,
+      active: Boolean(person.active),
+      linked_admin_active: person.admin_active == null ? null : Boolean(person.admin_active),
+      rules: db.prepare('SELECT * FROM crew_availability_rules WHERE crew_id = ? ORDER BY weekday, start_time').all(person.id),
+      overrides: db.prepare('SELECT * FROM crew_availability_overrides WHERE crew_id = ? AND event_date BETWEEN ? AND ? ORDER BY event_date, start_time').all(person.id, from, to),
+      assignments: db.prepare(`SELECT events.id AS event_id, events.name AS event_name, events.event_date, events.setup_time, events.event_start_time, events.event_end_time, events.status,
+        event_crew.availability_override, event_crew.override_reason
+        FROM event_crew JOIN events ON events.id = event_crew.event_id
+        WHERE event_crew.crew_id = ? AND events.event_date BETWEEN ? AND ? AND events.status NOT IN ('COMPLETED', 'CANCELLED')
+        ORDER BY events.event_date, events.setup_time`).all(person.id, from, to)
+    }));
+    res.json({ timezone: appTimezone(), from, to, crew: result });
+  });
+  app.get('/api/admin/events/:eventId/crew-candidates', requireRole('SUPER_ADMIN'), (req, res) => {
+    const event = getEvent(db, req.params.eventId);
+    if (!event) return res.status(404).json({ error: 'Event not found.' });
+    const currentAssignments = new Map(db.prepare('SELECT crew_id, availability_override, override_reason FROM event_crew WHERE event_id = ?').all(event.id).map(row => [row.crew_id, row]));
+    const currentIds = new Set(currentAssignments.keys());
+    const crew = db.prepare(`SELECT crew.id, crew.user_id, crew.name, crew.role, crew.active, users.display_name AS admin_name
+      FROM crew LEFT JOIN users ON users.id = crew.user_id ORDER BY crew.active DESC, crew.name COLLATE NOCASE`).all();
+    const conflicts = crewSchedulingConflicts(db, { date: event.event_date, ...eventSchedule(event), crewIds: crew.map(person => person.id), excludeEventId: event.id });
+    const conflictsByCrew = new Map();
+    for (const conflict of conflicts) {
+      if (!conflictsByCrew.has(conflict.crew_id)) conflictsByCrew.set(conflict.crew_id, []);
+      conflictsByCrew.get(conflict.crew_id).push({ eventId: conflict.id, eventName: conflict.name });
+    }
+    res.json({ event: { id: event.id, name: event.name, event_date: event.event_date, setup_time: event.setup_time, event_start_time: event.event_start_time, event_end_time: event.event_end_time, function_room: event.function_room }, timezone: appTimezone(), candidates: crew.map(person => ({ ...person, active: Boolean(person.active), assigned: currentIds.has(person.id), ...(currentAssignments.get(person.id) || {}), availability: availabilityForCrew(db, person.id, eventSchedule(event)), conflicts: conflictsByCrew.get(person.id) || [] })) });
+  });
+  app.put('/api/events/:id/crew-assignments', requireRole('SUPER_ADMIN'), (req, res) => {
+    const event = requireEvent(db, req.params.id, res);
+    if (!event) return;
+    if (['COMPLETED', 'CANCELLED'].includes(event.status)) return res.status(409).json({ error: 'Crew assignments are locked for completed or cancelled events.' });
+    if (!Array.isArray(req.body?.assignments)) return res.status(400).json({ error: 'Provide an assignments array.' });
+    const rawAssignments = req.body.assignments;
+    const crewIds = [...new Set(rawAssignments.map(item => cleanText(item?.crewId, 80)).filter(Boolean))];
+    if (crewIds.length !== rawAssignments.length) return res.status(400).json({ error: 'Each crew member may be assigned only once.' });
+    const overrides = [];
+    for (const item of rawAssignments) {
+      if (item?.overrideAvailability) {
+        const reason = cleanText(item.overrideReason, 500);
+        if (reason.length < 3) return res.status(400).json({ error: 'Availability overrides need a reason of at least 3 characters.' });
+        overrides.push({ crewId: cleanText(item.crewId, 80), reason });
+      }
+    }
+    if (!validCrewIds(db, crewIds, event.id)) return res.status(400).json({ error: 'One or more selected crew members are inactive or unavailable.' });
+    const validation = validateCrewAssignments(db, { event, crewIds, overrides, excludeEventId: event.id });
+    if (validation.error) return res.status(409).json(validation);
+    saveEventCrewAssignments(db, { eventId: event.id, assignments: validation.assignments, assignedBy: req.session.userId });
+    availabilityAudit(req, 'event_crew_assignments_updated', { event_id: event.id, assignments: validation.assignments });
+    res.json({ event_id: event.id, assignments: validation.assignments });
+  });
+
+  app.get('/api/review/discrepancies', requireRole('ADMIN', 'SUPER_ADMIN'), (req, res) => {
+    ensureCompletedEventDiscrepancies(db);
+    const assignedOnly = req.session.user.role === 'ADMIN';
+    const rows = db.prepare(`
+      SELECT d.event_id, events.name AS event_name, events.event_date, events.function_room,
+        d.equipment_id, equipment.name AS equipment_name, equipment.category,
+        d.detected_at, d.resolution_note,
+        (SELECT MAX(scanned_at) FROM scans WHERE event_id = d.event_id AND equipment_id = d.equipment_id AND phase = 'post') AS returned_at
+      FROM inventory_discrepancies d
+      JOIN events ON events.id = d.event_id
+      JOIN equipment ON equipment.id = d.equipment_id
+      WHERE d.resolution = 'OPEN' ${assignedOnly ? 'AND events.scan_personnel_id = ?' : ''}
+      ORDER BY events.event_date DESC, events.name COLLATE NOCASE, equipment.category COLLATE NOCASE, equipment.name COLLATE NOCASE
+    `).all(...(assignedOnly ? [req.session.userId] : []));
+    res.json({ discrepancies: rows, total: rows.length });
+  });
+
+  app.put('/api/review/discrepancies/:eventId/:equipmentId', requireRole('ADMIN', 'SUPER_ADMIN'), (req, res) => {
+    const event = getEvent(db, req.params.eventId);
+    if (!event) return res.status(404).json({ error: 'Event not found.' });
+    if (req.session.user.role === 'ADMIN' && event.scan_personnel_id !== req.session.userId) return res.status(403).json({ error: 'Only the assigned Admin can review this event.' });
+    const equipmentId = cleanText(req.params.equipmentId, 32).toUpperCase();
+    const resolution = cleanText(req.body?.resolution, 32).toUpperCase();
+    const note = cleanText(req.body?.note, 1000);
+    if (!['CONFIRMED_LOST', 'RETURNED_LATE', 'DATA_ENTRY_ERROR', 'OTHER'].includes(resolution)) return res.status(400).json({ error: 'Choose a valid discrepancy resolution.' });
+    if (resolution === 'OTHER' && !note) return res.status(400).json({ error: 'Add a note when choosing Other.' });
+    const discrepancy = db.prepare("SELECT * FROM inventory_discrepancies WHERE event_id = ? AND equipment_id = ? AND resolution = 'OPEN'").get(event.id, equipmentId);
+    if (!discrepancy) return res.status(404).json({ error: 'Open discrepancy not found.' });
+    const resolvedAt = new Date().toISOString();
+    db.prepare(`
+      UPDATE inventory_discrepancies
+      SET resolution = ?, resolution_note = ?, resolved_by_user_id = ?, resolved_by_name = ?, resolved_at = ?, updated_at = ?
+      WHERE event_id = ? AND equipment_id = ? AND resolution = 'OPEN'
+    `).run(resolution, note, req.session.userId, req.session.user.displayName, resolvedAt, resolvedAt, event.id, equipmentId);
+    db.prepare('UPDATE equipment SET status = ? WHERE id = ?').run(resolution === 'CONFIRMED_LOST' ? 'Lost' : 'Available', equipmentId);
+    db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(event.id, equipmentId, req.session.userId, 'discrepancy_resolved', JSON.stringify({ resolution, note }), resolvedAt);
+    res.json({ ok: true, event_id: event.id, equipment_id: equipmentId, resolution, note, resolved_at: resolvedAt });
   });
 
   app.get('/api/categories', (_req, res) => {
@@ -639,22 +991,31 @@ export function createApp({
       : req.body?.onCallCrewId !== undefined ? (req.body.onCallCrewId ? [req.body.onCallCrewId] : [])
         : assignedCrewIds(db, event.id);
     const onCallCrewIds = [...new Set(requestedCrewIds.map(id => cleanText(id, 80)).filter(Boolean))];
+    if (req.body?.availabilityOverrides !== undefined && !Array.isArray(req.body.availabilityOverrides)) return res.status(400).json({ error: 'Availability overrides must be an array.' });
+    const availabilityOverrides = (req.body?.availabilityOverrides || []).map(item => ({ crewId: cleanText(item?.crewId, 80), reason: cleanText(item?.reason, 500) }));
+    if (availabilityOverrides.some(item => !onCallCrewIds.includes(item.crewId) || item.reason.length < 3)) return res.status(400).json({ error: 'Each availability override must identify an assigned crew member and include a reason.' });
     if (scanPersonnelId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'ADMIN' AND active = 1").get(scanPersonnelId)) return res.status(400).json({ error: 'Equipment Scan Personnel must be an active Admin.' });
     if (!validCrewIds(db, onCallCrewIds, event.id)) return res.status(400).json({ error: 'One or more selected crew members are inactive or unavailable.' });
     const scheduleStart = timeInMinutes(setupTime, eventStartTime);
     const eventStartMinutes = timeInMinutes(eventStartTime);
     const scheduleEnd = timeInMinutes(eventEndTime, eventStartTime);
     if ((setupTime && scheduleStart == null) || (eventStartTime && eventStartMinutes == null) || (eventEndTime && scheduleEnd == null) || (scheduleStart != null && eventStartMinutes != null && scheduleStart > eventStartMinutes) || (eventStartMinutes != null && scheduleEnd != null && scheduleEnd <= eventStartMinutes)) return res.status(400).json({ error: 'Set valid event times in setup, start, and end order.' });
-    if (!['COMPLETED', 'CANCELLED'].includes(event.status)) {
-      const conflicts = crewSchedulingConflicts(db, { date: eventDate, start: scheduleStart, end: scheduleEnd, crewIds: onCallCrewIds, excludeEventId: event.id });
-      if (conflicts.length) return res.status(409).json({ error: `Crew scheduling conflict: ${conflicts.map(item => `${item.crew_name} is assigned to ${item.name}`).join('; ')}.` });
-    }
+    const assignmentValidation = validateCrewAssignments(db, { event: { event_date: eventDate, setup_time: setupTime, event_start_time: eventStartTime, event_end_time: eventEndTime }, crewIds: onCallCrewIds, overrides: availabilityOverrides, excludeEventId: event.id });
+    const lockedCrew = ['COMPLETED', 'CANCELLED'].includes(event.status);
+    const existingCrewIds = assignedCrewIds(db, event.id).sort();
+    if (lockedCrew && JSON.stringify([...onCallCrewIds].sort()) !== JSON.stringify(existingCrewIds)) return res.status(409).json({ error: 'Crew assignments are locked for completed or cancelled events.' });
+    if (!lockedCrew && assignmentValidation.error) return res.status(409).json(assignmentValidation);
+    const assignmentRows = lockedCrew
+      ? db.prepare('SELECT crew_id, availability_override, override_reason FROM event_crew WHERE event_id = ?').all(event.id)
+      : (assignmentValidation.assignments || onCallCrewIds.map(crewId => ({ crew_id: crewId, availability_override: 0, override_reason: '' })));
     const updateEvent = db.transaction(() => {
       db.prepare('UPDATE events SET name=?, event_date=?, on_call_names=?, on_call_count=?, on_call_crew_id=NULL, client_package=?, function_room=?, organizer=?, av_lead=?, setup_time=?, event_start_time=?, event_end_time=?, scan_personnel_id=? WHERE id=?')
         .run(name, eventDate, onCallNames, onCallCount, clientPackage, functionRoom, organizer, avLead, setupTime, eventStartTime, eventEndTime, scanPersonnelId, event.id);
       db.prepare('DELETE FROM event_crew WHERE event_id = ?').run(event.id);
-      const assignCrew = db.prepare('INSERT INTO event_crew (event_id, crew_id, assigned_at) VALUES (?, ?, ?)');
-      for (const crewId of onCallCrewIds) assignCrew.run(event.id, crewId, new Date().toISOString());
+      const assignCrew = db.prepare('INSERT INTO event_crew (event_id, crew_id, assigned_at, assigned_by_user_id, availability_override, override_reason) VALUES (?, ?, ?, ?, ?, ?)');
+      const assignedAt = new Date().toISOString();
+      for (const assignment of assignmentRows) assignCrew.run(event.id, assignment.crew_id, assignedAt, req.session.userId, assignment.availability_override, assignment.override_reason);
+      if (assignmentRows.some(item => item.availability_override)) availabilityAudit(req, 'event_crew_availability_override', { event_id: event.id, assignments: assignmentRows.filter(item => item.availability_override) });
       if (scanPersonnelId && scanPersonnelId !== event.scan_personnel_id) addNotification(db, scanPersonnelId, event.id, 'EVENT_ASSIGNED', `You have been assigned to scan equipment for ${name}.`);
     });
     updateEvent();
@@ -681,14 +1042,17 @@ export function createApp({
     const existingEvent = requireEvent(db, req.params.id, res);
     if (!existingEvent) return;
     const event = db.prepare('SELECT * FROM events WHERE id = ?').get(existingEvent.id);
-    event.on_call_crew = db.prepare('SELECT crew.id, crew.name, crew.role, crew.photo_url FROM event_crew JOIN crew ON crew.id = event_crew.crew_id WHERE event_crew.event_id = ? ORDER BY crew.name COLLATE NOCASE').all(event.id);
+    event.on_call_crew = db.prepare(`SELECT crew.id, crew.name, crew.role, crew.photo_url, event_crew.availability_override, event_crew.override_reason
+      FROM event_crew JOIN crew ON crew.id = event_crew.crew_id WHERE event_crew.event_id = ? ORDER BY crew.name COLLATE NOCASE`).all(event.id);
     const scans = db.prepare(`
       SELECT scans.*, equipment.name AS equipment_name, equipment.category AS equipment_category,
         COALESCE(NULLIF(scans.scanned_by_name, ''), (SELECT display_name FROM users WHERE id = scans.scanned_by_user_id)) AS scanned_by
       FROM scans JOIN equipment ON equipment.id = scans.equipment_id
       WHERE scans.event_id = ? ORDER BY scans.id DESC
     `).all(event.id);
-    res.json({ event, kit: eventChecklist(db, event.id), scans, repairs: eventRepairs(db, event.id) });
+    const canReview = req.session.user.role === 'SUPER_ADMIN' || (req.session.user.role === 'ADMIN' && event.scan_personnel_id === req.session.userId);
+    if (canReview) ensureCompletedEventDiscrepancies(db, event.id);
+    res.json({ event, kit: eventChecklist(db, event.id), scans, repairs: eventRepairs(db, event.id), discrepancies: canReview ? eventDiscrepancies(db, event.id) : [] });
   });
 
   app.post('/api/events/:id/kit', (req, res) => {
@@ -744,40 +1108,69 @@ export function createApp({
       (phase === 'post' && !conditions.has(condition)) || (condition && !conditions.has(condition))) {
       return res.status(400).json({ error: 'A valid equipment ID, phase, and condition are required.' });
     }
-    const equipment = db.prepare('SELECT id FROM equipment WHERE id = ? AND archived = 0').get(equipmentId);
+    const equipment = db.prepare('SELECT id, status FROM equipment WHERE id = ? AND archived = 0').get(equipmentId);
     if (!equipment) return res.status(404).json({ error: 'Equipment ID not found in the register.' });
-    
-    // Check for existing scan with same idempotency key
+    if (phase === 'pre' && equipment.status === 'Lost') return res.status(409).json({ error: 'This item is marked lost and must be restored by an administrator before deployment.' });
+
     if (idempotencyKey) {
       const existing = db.prepare('SELECT * FROM scans WHERE idempotency_key = ?').get(idempotencyKey);
       if (existing) {
-        return res.status(201).json({
-          id: existing.id,
-          event_id: existing.event_id,
-          equipment_id: existing.equipment_id,
-          phase: existing.phase,
-          scanned_at: existing.scanned_at,
-          issue: Boolean(existing.issue),
-          note: existing.note,
-          condition: existing.condition
-        });
+        if (existing.event_id !== event.id || existing.equipment_id !== equipmentId || existing.phase !== phase) return res.status(409).json({ error: 'This scan retry key is already in use.' });
+        return res.status(201).json({ id: existing.id, event_id: existing.event_id, equipment_id: existing.equipment_id, phase: existing.phase, scanned_at: existing.scanned_at, issue: Boolean(existing.issue), note: existing.note, condition: existing.condition });
       }
     }
+
+    const lateReturn = phase === 'post' && Boolean(db.prepare("SELECT 1 FROM scans pre WHERE pre.event_id = ? AND pre.equipment_id = ? AND pre.phase = 'pre' AND NOT EXISTS (SELECT 1 FROM scans post WHERE post.event_id = pre.event_id AND post.equipment_id = pre.equipment_id AND post.phase = 'post')").get(event.id, equipmentId));
+    if (event.status === 'CANCELLED' || ((event.completed || event.status === 'COMPLETED') && !lateReturn)) return res.status(409).json({ error: 'Completed or cancelled events are read-only, except for recording a return that needs review.' });
+
+    if (phase === 'post' && !db.prepare("SELECT 1 FROM scans WHERE event_id = ? AND equipment_id = ? AND phase = 'pre' LIMIT 1").get(event.id, equipmentId)) {
+      return res.status(409).json({ error: 'This item was not logged as deployed for this event.' });
+    }
+    if (phase === 'post' && db.prepare(`
+      SELECT 1 FROM scans deployed
+      JOIN events active_event ON active_event.id = deployed.event_id
+      WHERE deployed.equipment_id = ? AND deployed.phase = 'pre'
+        AND active_event.id <> ? AND active_event.status NOT IN ('COMPLETED', 'CANCELLED')
+        AND NOT EXISTS (SELECT 1 FROM scans returned WHERE returned.event_id = deployed.event_id AND returned.equipment_id = deployed.equipment_id AND returned.phase = 'post')
+      LIMIT 1
+    `).get(equipmentId, event.id)) return res.status(409).json({ error: 'This item is still deployed to another active event.' });
+    if (phase === 'pre' && db.prepare(`
+      SELECT 1 FROM scans deployed
+      JOIN events active_event ON active_event.id = deployed.event_id
+      WHERE deployed.equipment_id = ? AND deployed.phase = 'pre'
+        AND active_event.id <> ?
+        AND active_event.status <> 'CANCELLED'
+        AND NOT EXISTS (
+          SELECT 1 FROM scans returned
+          WHERE returned.event_id = deployed.event_id AND returned.equipment_id = deployed.equipment_id AND returned.phase = 'post'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM inventory_discrepancies reviewed
+          WHERE reviewed.event_id = deployed.event_id AND reviewed.equipment_id = deployed.equipment_id AND reviewed.resolution <> 'OPEN'
+        )
+      LIMIT 1
+    `).get(equipmentId, event.id)) return res.status(409).json({ error: 'This item is still deployed to another active event.' });
     
     const scannedAt = new Date().toISOString();
     const addScan = db.transaction(() => {
       db.prepare('INSERT OR IGNORE INTO event_items (event_id, equipment_id, added_at) VALUES (?, ?, ?)')
         .run(event.id, equipmentId, scannedAt);
-      return db.prepare(`
+      if (lateReturn) db.prepare(`
+        INSERT OR IGNORE INTO inventory_discrepancies (event_id, equipment_id, detected_at, updated_at)
+        SELECT ?, ?, MAX(scanned_at), ? FROM scans WHERE event_id = ? AND equipment_id = ? AND phase = 'pre'
+      `).run(event.id, equipmentId, scannedAt, event.id, equipmentId);
+      const result = db.prepare(`
         INSERT INTO scans (event_id, equipment_id, phase, scanned_at, issue, note, condition, idempotency_key, scanned_by_user_id, scanned_by_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(event.id, equipmentId, phase, scannedAt, issue ? 1 : 0, note, phase === 'post' ? condition : null, idempotencyKey || null, req.session.userId, req.session.user.displayName);
+      db.prepare('UPDATE equipment SET status = ? WHERE id = ?').run(phase === 'pre' ? 'In Use' : 'Available', equipmentId);
+      return result;
     });
     const result = addScan();
     if (phase === 'pre' && ['UPCOMING', 'DRAFT'].includes(event.status)) db.prepare("UPDATE events SET status = 'IN_PROGRESS' WHERE id = ?").run(event.id);
-    const kitCount = db.prepare('SELECT COUNT(*) AS c FROM event_items WHERE event_id = ?').get(event.id).c;
+    const preCount = db.prepare("SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = 'pre'").get(event.id).c;
     const postCount = db.prepare('SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = ?').get(event.id, 'post').c;
-    if (kitCount > 0 && phase === 'post' && postCount >= kitCount) {
+    if (!lateReturn && preCount > 0 && phase === 'post' && postCount >= preCount) {
       db.prepare("UPDATE events SET completed = 1, completed_at = ?, status = 'COMPLETED' WHERE id = ?").run(new Date().toISOString(), event.id);
     }
     // Audit log

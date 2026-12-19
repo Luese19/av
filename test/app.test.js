@@ -64,6 +64,10 @@ test('bulk equipment, event scans, repairs, and CSV exports work together', asyn
   });
   assert.equal(repairResponse.status, 201);
   assert.equal(repairResponse.body.needs_attention, false);
+  const returnScan = await agent.post(`/api/events/${eventId}/scans`).send({
+    equipmentId: 'AUD-001', phase: 'post', condition: 'Good'
+  });
+  assert.equal(returnScan.status, 201);
 
   const event = await agent.get(`/api/events/${eventId}`);
   assert.equal(event.body.kit.length, 1);
@@ -79,6 +83,10 @@ test('dates and post conditions are validated and archived equipment cannot be s
 
   const event = await agent.post('/api/events').send({ name: 'Condition validation', date: '2026-02-28' });
   assert.equal(event.status, 201);
+  const preScan = await agent.post(`/api/events/${event.body.id}/scans`).send({
+    equipmentId: 'AUD-001', phase: 'pre'
+  });
+  assert.equal(preScan.status, 201);
   const missingCondition = await agent.post(`/api/events/${event.body.id}/scans`).send({
     equipmentId: 'AUD-001', phase: 'post'
   });

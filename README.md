@@ -20,6 +20,26 @@ npm start
 
 Sign in at `http://localhost:3000` with the password in `secrets/app_password`. There is no built-in default password.
 
+## Role permissions
+
+The API enforces these permissions server-side. Navigation visibility is only a convenience; requests that are not allowed by this matrix receive `403`.
+
+| Role | View | Create | Edit | Delete / archive |
+| --- | --- | --- | --- | --- |
+| User | Events, equipment register, categories, QR gallery, dashboard and own notifications | None | Mark own notifications read | None |
+| Admin | User views, assigned event scanning and manager review queue | Equipment scans on events assigned to that Admin | Undo own latest scan on an assigned event; resolve discrepancies for assigned events; mark own notifications read | None |
+| Super Admin | All application data, history, reports, exports and administration | Events, equipment, categories, users, crew, kits, scans and repairs | All supported records and event status | Events and equipment (archive), users, crew (deactivate) |
+
+Only Super Admins can manage accounts and choose roles. The system prevents demoting, deactivating, or deleting the last active Super Admin account.
+
+## Crew availability and scheduling
+
+Super Admins link each Admin login to one crew profile from **Crew → Linked Admin account**. An Admin can then use **Availability** to set repeating weekday hours and date-specific available or unavailable exceptions. An unlinked Admin sees an explanation and must ask a Super Admin to link their profile.
+
+Super Admins use **Availability** to review crew schedules and choose an event to staff. The assignment window runs from setup time through event end. The API rejects overlapping event assignments. Crew outside their recorded availability can be assigned only with a reason, which is stored on the event assignment and in the audit log. Events with missing scheduling times cannot be staffed. Assignments are locked after an event is completed or cancelled.
+
+Availability dates and event times use `APP_TIME_ZONE` (defaults to `Asia/Manila`). The feature adds weekly rules and date exceptions per crew profile, and assignment metadata to `event_crew`. Existing installations receive these fields and tables through the normal startup migrations. Admin schedule API routes are `GET /api/availability/me`, `POST|PUT|DELETE /api/availability/me/rules`, and `POST|PUT|DELETE /api/availability/me/overrides`. Super Admin routes are `GET /api/admin/crew-availability`, `GET /api/admin/events/:eventId/crew-candidates`, and `PUT /api/events/:id/crew-assignments`.
+
 ## Deploy on Ubuntu
 
 Follow these steps on a fresh Ubuntu server. Replace `YOUR_SERVER`, `YOUR_USER`, and `YOUR_DOMAIN` with your own values.
@@ -134,8 +154,9 @@ Store the backup off the server and verify it periodically. To update, preserve 
 - Add equipment by name and category, with optional serial number, asset tag, and PNG/JPEG/WebP photo (up to 5 MB). Each unit receives its own ID (for example `AUD-001`). IDs are encoded in QR labels. Enter unique serial-numbered or tagged items one at a time; bulk additions can share an optional equipment photo.
 - Create categories from the Equipment screen. Search the register by name, category, ID, serial, or asset tag; sort by name, category, ID, serial, tag, or last-used event.
 - Create an event and add its kit by category, all equipment, ID, or by copying a previous event.
-- Open PRE or POST and scan with a USB/Bluetooth keyboard scanner, phone camera, or manual ID. A registered item scanned outside the current kit is added automatically. Each scan creates a timestamped history row.
-- Flag an issue and add a note while scanning. POST scans also record Good, Needs repair, or Faulty condition. An item scanned PRE but not POST is marked missing.
+- Open PRE or POST and use the phone camera to scan each unit's unique QR label. The camera stays open for successive scans; a USB/Bluetooth scanner or equipment ID is also available. A registered item scanned outside the current kit is added automatically. Each scan records its timestamp and operator.
+- POST is accepted only after that unit has a PRE deployment scan for the same event. Each returned unit records Good, Needs repair, or Faulty condition and updates its inventory status to Available.
+- When an event is marked complete, deployed units without a return scan appear in the manager Review queue. Assigned Admins and Super Admins can record a resolution and audit note; no notification is sent. A late return scan is allowed for a completed event while the item is still outstanding.
 - Use Undo last scan to remove the latest scan in the selected phase. It does not remove the item from the kit.
 - Log repairs from issue-flagged items. Repair records capture technician, time, issue, work, and whether attention is still needed.
 - Equipment history shows previous event scans and repairs. Event, register, and needs-attention CSV downloads are available in the app.
