@@ -677,7 +677,7 @@ function renderEquipment(filter = state.equipmentSearch) {
       return direction * collator.compare(String(leftValue), String(rightValue)) || collator.compare(left.id, right.id);
     });
   $('#equipmentView').innerHTML = `
-    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">+ Category</button><button class="button button-dark" data-print-labels type="button">Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx,.xls" hidden></div></div>
+    <div class="page-head"><div><p class="eyebrow">Asset register / 02</p><h1>Equipment</h1></div><div class="event-toolbar"><button class="button" data-add-category type="button">+ Category</button><button class="button button-dark" data-print-labels type="button">Print QR labels</button><button class="button" data-import-excel type="button">Import Excel</button><input id="equipmentImportFile" type="file" accept=".xlsx" hidden></div></div>
     <div class="inventory-layout">
       <form id="equipmentForm" class="register-form" enctype="multipart/form-data">
         <h2>Add equipment</h2>

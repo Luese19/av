@@ -22,6 +22,10 @@ const imageUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 40, fieldSize: 32 * 1024, parts: 42 }
 });
+const workbookUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5, parts: 6 }
+});
 
 async function saveEquipmentImage(file, uploadDirectory) {
   if (!file) return null;
@@ -865,6 +869,52 @@ export function createApp({
     }
   });
 
+  app.post('/api/equipment/import', workbookUpload.single('file'), async (req, res, next) => {
+    if (!req.file) return res.status(400).json({ error: 'Choose an .xlsx workbook to import.' });
+    if (!/\.xlsx$/i.test(req.file.originalname || '')) {
+      return res.status(400).json({ error: 'Use an .xlsx workbook. Legacy .xls files are not supported.' });
+    }
+
+    let parsed;
+    try {
+      parsed = await parseEquipmentWorkbook(req.file.buffer);
+    } catch {
+      return res.status(400).json({ error: 'The workbook could not be read. Save it as .xlsx and try again.' });
+    }
+
+    const errors = [...parsed.errors];
+    const createdAt = new Date().toISOString();
+    let imported = 0;
+    const insert = db.prepare(`
+      INSERT INTO equipment (
+        id, name, category, created_at, serial_number, asset_tag, company, asset_type,
+        brand_model, department, assigned_to, inventory_condition, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const saveRows = db.transaction(() => {
+      for (const [index, item] of parsed.rows.entries()) {
+        try {
+          const id = nextEquipmentId(db, item.category);
+          insert.run(id, item.name, item.category, createdAt, item.serialNumber || '', item.assetTag || '',
+            item.company || '', item.assetType || '', item.brandModel || '', item.department || '',
+            item.assignedTo || '', item.inventoryCondition || '', item.status || '');
+          db.prepare('INSERT OR IGNORE INTO categories (name, created_at) VALUES (?, ?)').run(item.category, createdAt);
+          imported++;
+        } catch (error) {
+          if (error.code !== 'SQLITE_CONSTRAINT_UNIQUE') throw error;
+          errors.push({ row: index + 2, error: 'Serial number or asset tag is already in use.' });
+        }
+      }
+    });
+
+    try {
+      saveRows();
+      res.json({ imported, skipped: errors.length, errors: errors.slice(0, 100) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.put('/api/equipment/:id', imageUpload.single('image'), async (req, res, next) => {
     const name = cleanText(req.body?.name, 120);
     const category = cleanText(req.body?.category, 80);
@@ -1422,10 +1472,13 @@ export function createApp({
   app.use('/vendor/qrcode-generator', express.static(path.join(projectDirectory, 'node_modules/qrcode-generator/dist')));
   app.use('/vendor/jsqr', express.static(path.join(projectDirectory, 'node_modules/jsqr/dist')));
   app.use(express.static(publicDirectory));
-  app.use((error, _req, res, _next) => {
+  app.use((error, req, res, _next) => {
     if (res.headersSent) return;
     if (error instanceof multer.MulterError) {
-      return res.status(400).json({ error: 'Upload one image no larger than 5 MB.' });
+      const message = req.path === '/api/equipment/import'
+        ? 'Upload one .xlsx workbook no larger than 10 MB.'
+        : 'Upload one image no larger than 5 MB.';
+      return res.status(400).json({ error: message });
     }
     if (error.statusCode === 400) return res.status(400).json({ error: error.message });
     console.error(error);
