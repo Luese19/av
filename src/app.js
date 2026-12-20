@@ -296,6 +296,30 @@ function eventDiscrepancies(db, eventId) {
   `).all(eventId);
 }
 
+function reconcileEventScans(db, eventId, phase) {
+  const kit = db.prepare('SELECT equipment_id FROM event_items WHERE event_id = ?').all(eventId);
+  const kitIds = kit.map((row) => row.equipment_id);
+  if (!kitIds.length) return [];
+
+  if (phase === 'pre') {
+    const scanned = db.prepare(`
+      SELECT DISTINCT equipment_id FROM scans WHERE event_id = ? AND phase = 'pre'
+    `).all(eventId);
+    const scannedIds = new Set(scanned.map((row) => row.equipment_id));
+    return kitIds.filter((id) => !scannedIds.has(id));
+  }
+
+  const preScanned = db.prepare(`
+    SELECT DISTINCT equipment_id FROM scans WHERE event_id = ? AND phase = 'pre'
+  `).all(eventId);
+  const postScanned = db.prepare(`
+    SELECT DISTINCT equipment_id FROM scans WHERE event_id = ? AND phase = 'post'
+  `).all(eventId);
+  const preIds = new Set(preScanned.map((row) => row.equipment_id));
+  const postIds = new Set(postScanned.map((row) => row.equipment_id));
+  return kitIds.filter((id) => preIds.has(id) && !postIds.has(id));
+}
+
 export function createApp({
   db,
   password,
@@ -798,8 +822,14 @@ export function createApp({
   app.get('/api/equipment', (req, res) => {
     const search = cleanText(req.query.search, 100);
     const includeArchived = req.query.includeArchived === '1';
-    const limit = Math.min(Number(req.query.limit) || 50, 200);
-    const offset = Number(req.query.offset) || 0;
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const searchClause = `(? = '' OR equipment.id LIKE '%' || ? || '%' OR equipment.name LIKE '%' || ? || '%'
+      OR equipment.category LIKE '%' || ? || '%' OR equipment.serial_number LIKE '%' || ? || '%'
+      OR equipment.asset_tag LIKE '%' || ? || '%' OR equipment.brand_model LIKE '%' || ? || '%'
+      OR equipment.company LIKE '%' || ? || '%' OR equipment.assigned_to LIKE '%' || ? || '%'
+      OR equipment.status LIKE '%' || ? || '%')`;
+    const searchParams = [includeArchived ? 1 : 0, search, ...Array(9).fill(search)];
     const rows = db.prepare(`
       SELECT 
         equipment.*,
@@ -814,17 +844,17 @@ export function createApp({
          ORDER BY scans.scanned_at DESC LIMIT 1) AS last_event_name
       FROM equipment
       LEFT JOIN event_items ON event_items.equipment_id = equipment.id
-      WHERE (? = 1 OR archived = 0)
-        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
+      WHERE (? = 1 OR equipment.archived = 0)
+        AND ${searchClause}
       GROUP BY equipment.id
-      ORDER BY category, name, id
+      ORDER BY equipment.category, equipment.name, equipment.id
       LIMIT ? OFFSET ?
-    `).all(includeArchived ? 1 : 0, search, search, search, search, limit, offset);
+    `).all(...searchParams, limit, offset);
     const total = db.prepare(`
       SELECT COUNT(*) AS c FROM equipment
-      WHERE (? = 1 OR archived = 0)
-        AND (? = '' OR id LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%' OR category LIKE '%' || ? || '%')
-    `).get(includeArchived ? 1 : 0, search, search, search, search).c;
+      WHERE (? = 1 OR equipment.archived = 0)
+        AND ${searchClause}
+    `).get(...searchParams).c;
     const visibleRows = rows.map((item) => {
       if (req.session.user.role === 'SUPER_ADMIN') return { ...item, archived: Boolean(item.archived) };
       const { id, name, category, serial_number, asset_tag, image_filename, status, inventory_condition, archived } = item;
@@ -902,7 +932,7 @@ export function createApp({
           imported++;
         } catch (error) {
           if (error.code !== 'SQLITE_CONSTRAINT_UNIQUE') throw error;
-          errors.push({ row: index + 2, error: 'Serial number or asset tag is already in use.' });
+          errors.push({ row: parsed.rowNumbers?.[index] ?? index + 2, error: 'Serial number or asset tag is already in use.' });
         }
       }
     });
@@ -939,6 +969,19 @@ export function createApp({
       }
       return next(error);
     }
+  });
+
+  app.post('/api/equipment/:id/restore', requireRole('SUPER_ADMIN'), (req, res) => {
+    const item = db.prepare('SELECT * FROM equipment WHERE id = ? AND archived = 0').get(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Active equipment item not found.' });
+    const now = new Date().toISOString();
+    const restore = db.transaction(() => {
+      db.prepare("UPDATE equipment SET status = 'Available' WHERE id = ?").run(item.id);
+      db.prepare('INSERT INTO audit_log (equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(item.id, req.session.userId, 'equipment_restored', JSON.stringify({ from_status: item.status, to_status: 'Available' }), now);
+    });
+    restore();
+    res.json(db.prepare('SELECT * FROM equipment WHERE id = ?').get(item.id));
   });
 
   app.delete('/api/equipment/:id', async (req, res, next) => {
@@ -991,8 +1034,8 @@ export function createApp({
 
   app.get('/api/events', (req, res) => {
     const completed = req.query?.completed === '1' || String(req.query?.status || '').toUpperCase() === 'COMPLETED' ? 1 : 0;
-    const limit = Math.min(Number(req.query.limit) || 50, 200);
-    const offset = Number(req.query.offset) || 0;
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
     const clauses = [completed ? "events.status = 'COMPLETED'" : "events.status <> 'COMPLETED'"];
     const params = [];
     const search = cleanText(req.query.q, 120);
@@ -1003,8 +1046,8 @@ export function createApp({
     const crewId = cleanText(req.query.crewId, 80);
     const scanPersonnelId = cleanText(req.query.scanPersonnelId, 80);
     if (search) { clauses.push('(events.name LIKE ? OR events.organizer LIKE ? OR events.function_room LIKE ? OR events.client_package LIKE ?)'); params.push(...Array(4).fill(`%${search}%`)); }
-    if (dateFrom) { clauses.push('events.event_date >= ?'); params.push(dateFrom); }
-    if (dateTo) { clauses.push('events.event_date <= ?'); params.push(dateTo); }
+    if (dateFrom && localDateIsValid(dateFrom)) { clauses.push('events.event_date >= ?'); params.push(dateFrom); }
+    if (dateTo && localDateIsValid(dateTo)) { clauses.push('events.event_date <= ?'); params.push(dateTo); }
     if (room) { clauses.push('events.function_room LIKE ?'); params.push(`%${room}%`); }
     if (eventStatuses.has(status)) { clauses.push('events.status = ?'); params.push(status); }
     if (crewId) { clauses.push('EXISTS (SELECT 1 FROM event_crew ec WHERE ec.event_id = events.id AND ec.crew_id = ?)'); params.push(crewId); }
@@ -1132,6 +1175,8 @@ export function createApp({
     if (!eventStatuses.has(status)) return res.status(400).json({ error: 'Choose a valid event status.' });
     const completedAt = status === 'COMPLETED' ? (event.completed_at || new Date().toISOString()) : null;
     db.prepare('UPDATE events SET status = ?, completed = ?, completed_at = ? WHERE id = ?').run(status, status === 'COMPLETED' ? 1 : 0, completedAt, event.id);
+    db.prepare('INSERT INTO audit_log (event_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(event.id, req.session.userId, 'event_status_updated', JSON.stringify({ from: event.status, to: status }), new Date().toISOString());
     if (event.scan_personnel_id && status !== event.status) addNotification(db, event.scan_personnel_id, event.id, 'EVENT_STATUS', `${event.name} status changed to ${status.replaceAll('_', ' ').toLowerCase()}.`);
     res.json({ id: event.id, status, completed_at: completedAt });
   });
@@ -1180,9 +1225,10 @@ export function createApp({
         .all(...ids).map((row) => row.id) : [];
       if (found.length !== ids.length) return res.status(400).json({ error: 'One or more equipment IDs are invalid or archived.' });
     } else if (mode === 'copy' && cleanText(req.body.sourceEventId, 80)) {
+      const sourceEventId = cleanText(req.body.sourceEventId, 80);
+      if (!getEvent(db, sourceEventId)) return res.status(404).json({ error: 'Source event not found.' });
       ids = db.prepare('SELECT equipment_id AS id FROM event_items WHERE event_id = ?')
-        .all(req.body.sourceEventId).map((row) => row.id);
-      if (!getEvent(db, req.body.sourceEventId)) return res.status(404).json({ error: 'Source event not found.' });
+        .all(sourceEventId).map((row) => row.id);
     } else {
       return res.status(400).json({ error: 'Choose all, categories, IDs, or a previous event to build the kit.' });
     }
@@ -1209,14 +1255,15 @@ export function createApp({
     const issue = req.body?.issue ?? false;
     const note = cleanText(req.body?.note, 500);
     const condition = req.body?.condition || null;
-    const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    const rawIdempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    const idempotencyKey = rawIdempotencyKey ? cleanText(rawIdempotencyKey, 128) : '';
     if (!equipmentId || !['pre', 'post'].includes(phase) || typeof issue !== 'boolean' ||
       (phase === 'post' && !conditions.has(condition)) || (condition && !conditions.has(condition))) {
       return res.status(400).json({ error: 'A valid equipment ID, phase, and condition are required.' });
     }
     const equipment = db.prepare('SELECT id, status FROM equipment WHERE id = ? AND archived = 0').get(equipmentId);
     if (!equipment) return res.status(404).json({ error: 'Equipment ID not found in the register.' });
-    if (phase === 'pre' && equipment.status === 'Lost') return res.status(409).json({ error: 'This item is marked lost and must be restored by an administrator before deployment.' });
+    if (phase === 'pre' && equipment.status === 'Lost') return res.status(409).json({ error: `${equipmentId} is marked Lost. Restore it to Available from the Equipment view before deploying.` });
 
     if (idempotencyKey) {
       const existing = db.prepare('SELECT * FROM scans WHERE idempotency_key = ?').get(idempotencyKey);
@@ -1232,16 +1279,23 @@ export function createApp({
     if (phase === 'post' && !db.prepare("SELECT 1 FROM scans WHERE event_id = ? AND equipment_id = ? AND phase = 'pre' LIMIT 1").get(event.id, equipmentId)) {
       return res.status(409).json({ error: 'This item was not logged as deployed for this event.' });
     }
-    if (phase === 'post' && db.prepare(`
-      SELECT 1 FROM scans deployed
+    const duplicateScan = db.prepare('SELECT id, scanned_at FROM scans WHERE event_id = ? AND equipment_id = ? AND phase = ? LIMIT 1')
+      .get(event.id, equipmentId, phase);
+    if (duplicateScan) {
+      const phaseLabel = phase === 'pre' ? 'PRE load-in' : 'POST load-out';
+      return res.status(409).json({ error: `${equipmentId} is already scanned for ${phaseLabel} in this event.` });
+    }
+    const postConflict = phase === 'post' && db.prepare(`
+      SELECT active_event.name AS event_name FROM scans deployed
       JOIN events active_event ON active_event.id = deployed.event_id
       WHERE deployed.equipment_id = ? AND deployed.phase = 'pre'
         AND active_event.id <> ? AND active_event.status NOT IN ('COMPLETED', 'CANCELLED')
         AND NOT EXISTS (SELECT 1 FROM scans returned WHERE returned.event_id = deployed.event_id AND returned.equipment_id = deployed.equipment_id AND returned.phase = 'post')
       LIMIT 1
-    `).get(equipmentId, event.id)) return res.status(409).json({ error: 'This item is still deployed to another active event.' });
-    if (phase === 'pre' && db.prepare(`
-      SELECT 1 FROM scans deployed
+    `).get(equipmentId, event.id);
+    if (postConflict) return res.status(409).json({ error: `This item is still deployed to "${postConflict.event_name}".` });
+    const preConflict = phase === 'pre' && db.prepare(`
+      SELECT active_event.name AS event_name FROM scans deployed
       JOIN events active_event ON active_event.id = deployed.event_id
       WHERE deployed.equipment_id = ? AND deployed.phase = 'pre'
         AND active_event.id <> ?
@@ -1255,7 +1309,8 @@ export function createApp({
           WHERE reviewed.event_id = deployed.event_id AND reviewed.equipment_id = deployed.equipment_id AND reviewed.resolution <> 'OPEN'
         )
       LIMIT 1
-    `).get(equipmentId, event.id)) return res.status(409).json({ error: 'This item is still deployed to another active event.' });
+    `).get(equipmentId, event.id);
+    if (preConflict) return res.status(409).json({ error: `This item is still deployed to "${preConflict.event_name}".` });
     
     const scannedAt = new Date().toISOString();
     const addScan = db.transaction(() => {
@@ -1269,24 +1324,46 @@ export function createApp({
         INSERT INTO scans (event_id, equipment_id, phase, scanned_at, issue, note, condition, idempotency_key, scanned_by_user_id, scanned_by_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(event.id, equipmentId, phase, scannedAt, issue ? 1 : 0, note, phase === 'post' ? condition : null, idempotencyKey || null, req.session.userId, req.session.user.displayName);
-      db.prepare('UPDATE equipment SET status = ? WHERE id = ?').run(phase === 'pre' ? 'In Use' : 'Available', equipmentId);
+      if (phase === 'pre') {
+        db.prepare("UPDATE equipment SET status = 'In Use' WHERE id = ?").run(equipmentId);
+      } else {
+        db.prepare("UPDATE equipment SET status = 'Available', inventory_condition = ? WHERE id = ?").run(condition, equipmentId);
+      }
+      if (phase === 'pre' && ['UPCOMING', 'DRAFT'].includes(event.status)) {
+        db.prepare("UPDATE events SET status = 'IN_PROGRESS' WHERE id = ?").run(event.id);
+      }
+      const preCount = db.prepare("SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = 'pre'").get(event.id).c;
+      const postCount = db.prepare("SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = 'post'").get(event.id).c;
+      if (!lateReturn && preCount > 0 && phase === 'post' && postCount >= preCount) {
+        db.prepare("UPDATE events SET completed = 1, completed_at = ?, status = 'COMPLETED' WHERE id = ?").run(scannedAt, event.id);
+      }
+      // Auto-resolve discrepancy when post-scan recorded for completed event
+      if (event.status === 'COMPLETED' && phase === 'post') {
+        db.prepare(`
+          UPDATE inventory_discrepancies
+          SET returned_at = ?, resolution = 'RETURNED_LATE', updated_at = ?
+          WHERE event_id = ? AND equipment_id = ? AND resolution IS NULL
+        `).run(scannedAt, scannedAt, event.id, equipmentId);
+      }
+      db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(event.id, equipmentId, req.session.userId, 'scan', JSON.stringify({ phase, issue, note, condition: phase === 'post' ? condition : null }), scannedAt);
       return result;
     });
     const result = addScan();
-    if (phase === 'pre' && ['UPCOMING', 'DRAFT'].includes(event.status)) db.prepare("UPDATE events SET status = 'IN_PROGRESS' WHERE id = ?").run(event.id);
-    const preCount = db.prepare("SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = 'pre'").get(event.id).c;
-    const postCount = db.prepare('SELECT COUNT(DISTINCT equipment_id) AS c FROM scans WHERE event_id = ? AND phase = ?').get(event.id, 'post').c;
-    if (!lateReturn && preCount > 0 && phase === 'post' && postCount >= preCount) {
-      db.prepare("UPDATE events SET completed = 1, completed_at = ?, status = 'COMPLETED' WHERE id = ?").run(new Date().toISOString(), event.id);
-    }
     const missing = reconcileEventScans(db, event.id, phase);
+    const alertType = `missing_${phase}_scan`;
     if (missing.length) {
-      db.prepare(`INSERT INTO alerts (event_id, type, severity, message, created_at) VALUES (?, ?, ?, ?, ?)`)
-        .run(event.id, `missing_${phase}_scan`, 'warning', `Missing ${phase}-scans: ${missing.join(', ')}`, new Date().toISOString());
+      const alertMessage = `Missing ${phase}-scans: ${missing.join(', ')}`;
+      const existingAlert = db.prepare('SELECT id FROM alerts WHERE event_id = ? AND type = ? AND acknowledged_at IS NULL ORDER BY id DESC LIMIT 1').get(event.id, alertType);
+      if (existingAlert) {
+        db.prepare('UPDATE alerts SET message = ?, created_at = ? WHERE id = ?').run(alertMessage, scannedAt, existingAlert.id);
+      } else {
+        db.prepare('INSERT INTO alerts (event_id, type, severity, message, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(event.id, alertType, 'warning', alertMessage, scannedAt);
+      }
+    } else {
+      db.prepare('UPDATE alerts SET acknowledged_at = ? WHERE event_id = ? AND type = ? AND acknowledged_at IS NULL').run(scannedAt, event.id, alertType);
     }
-    // Audit log
-    db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(event.id, equipmentId, req.session.userId, 'scan', JSON.stringify({ phase, issue, note, condition: phase === 'post' ? condition : null }), new Date().toISOString());
     res.status(201).json({
       id: result.lastInsertRowid,
       event_id: event.id,
@@ -1307,7 +1384,27 @@ export function createApp({
     const scan = db.prepare('SELECT * FROM scans WHERE event_id = ? AND phase = ? ORDER BY id DESC LIMIT 1')
       .get(event.id, phase);
     if (!scan) return res.status(404).json({ error: 'There is no scan to undo.' });
-    db.prepare('DELETE FROM scans WHERE id = ?').run(scan.id);
+    const undoScan = db.transaction(() => {
+      db.prepare('DELETE FROM scans WHERE id = ?').run(scan.id);
+      const stillDeployed = db.prepare(`
+        SELECT 1 FROM scans deployed
+        JOIN events active_event ON active_event.id = deployed.event_id
+        WHERE deployed.equipment_id = ? AND deployed.phase = 'pre'
+          AND active_event.status <> 'CANCELLED'
+          AND NOT EXISTS (
+            SELECT 1 FROM scans returned
+            WHERE returned.event_id = deployed.event_id AND returned.equipment_id = deployed.equipment_id AND returned.phase = 'post'
+          )
+        LIMIT 1
+      `).get(scan.equipment_id);
+      const currentStatus = db.prepare('SELECT status FROM equipment WHERE id = ?').get(scan.equipment_id)?.status;
+      if (currentStatus !== 'Lost') {
+        db.prepare('UPDATE equipment SET status = ? WHERE id = ?').run(stillDeployed ? 'In Use' : 'Available', scan.equipment_id);
+      }
+      db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(event.id, scan.equipment_id, req.session.userId, 'scan_undone', JSON.stringify({ phase, undone_scan_id: scan.id }), new Date().toISOString());
+    });
+    undoScan();
     res.json({ undone: scan });
   });
 
@@ -1349,8 +1446,8 @@ export function createApp({
       VALUES (@id, @event_id, @equipment_id, @source_scan_id, @repaired_by, @repaired_at, @issue, @work_performed, @needs_attention, @created_at)
     `).run({ ...repair, needs_attention: needsAttention ? 1 : 0 });
     // Audit log
-    db.prepare('INSERT INTO audit_log (event_id, equipment_id, action, details, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(event.id, equipmentId, 'repair', JSON.stringify({ source_scan_id: sourceScanId, repaired_by: repairedBy, issue, work_performed: workPerformed, needs_attention: needsAttention }), new Date().toISOString());
+    db.prepare('INSERT INTO audit_log (event_id, equipment_id, user_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(event.id, equipmentId, req.session.userId, 'repair', JSON.stringify({ source_scan_id: sourceScanId, repaired_by: repairedBy, issue, work_performed: workPerformed, needs_attention: needsAttention }), new Date().toISOString());
     res.status(201).json({ ...repair, ...db.prepare('SELECT name AS equipment_name, category AS equipment_category FROM equipment WHERE id = ?').get(equipmentId) });
   });
 

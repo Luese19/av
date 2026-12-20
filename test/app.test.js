@@ -256,3 +256,129 @@ test('categories, equipment serials, asset tags, and protected photos work end t
   assert.equal(bulkWithSerial.status, 400);
   await agent.delete(`/api/equipment/${item.id}`);
 });
+
+test('equipment search matches serial/tag, scan undo restores status, and alerts deduplicate', async () => {
+  const created = await agent.post('/api/equipment').send({
+    name: 'Stage Monitor', category: 'Audio', serialNumber: 'SN-SEARCH-99', assetTag: 'TAG-SEARCH-99', quantity: 1
+  });
+  assert.equal(created.status, 201);
+  const itemId = created.body[0].id;
+
+  const bySerial = await agent.get('/api/equipment?search=SN-SEARCH-99&offset=-5&limit=0');
+  assert.equal(bySerial.status, 200);
+  assert.equal(bySerial.body.equipment.some((item) => item.id === itemId), true);
+
+  const byTag = await agent.get('/api/equipment?search=TAG-SEARCH-99');
+  assert.equal(byTag.status, 200);
+  assert.equal(byTag.body.equipment.some((item) => item.id === itemId), true);
+
+  const second = await agent.post('/api/equipment').send({ name: 'Stage Wedge', category: 'Audio', quantity: 1 });
+  const third = await agent.post('/api/equipment').send({ name: 'Stage Cable', category: 'Audio', quantity: 1 });
+  const event = await agent.post('/api/events').send({ name: 'Logic Regression Test', date: '2026-12-10' });
+  await agent.post(`/api/events/${event.body.id}/kit`).send({ mode: 'ids', ids: [itemId, second.body[0].id, third.body[0].id] });
+
+  const pre1 = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'pre' });
+  assert.equal(pre1.status, 201);
+  assert.equal(db.prepare('SELECT status FROM equipment WHERE id = ?').get(itemId).status, 'In Use');
+
+  const pre2 = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: second.body[0].id, phase: 'pre' });
+  assert.equal(pre2.status, 201);
+  const openAlerts = db.prepare("SELECT COUNT(*) AS count FROM alerts WHERE event_id = ? AND type = 'missing_pre_scan' AND acknowledged_at IS NULL").get(event.body.id).count;
+  assert.equal(openAlerts, 1);
+
+  const postBad = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'post', condition: 'Needs repair', note: 'Loose XLR' });
+  assert.equal(postBad.status, 201);
+  assert.equal(db.prepare('SELECT inventory_condition FROM equipment WHERE id = ?').get(itemId).inventory_condition, 'Needs repair');
+  const summary = await agent.get('/api/dashboard/summary');
+  assert.ok(summary.body.equipmentIssues >= 1);
+
+  const undonePost = await agent.delete(`/api/events/${event.body.id}/scans/latest?phase=post`);
+  assert.equal(undonePost.status, 200);
+  assert.equal(db.prepare('SELECT status FROM equipment WHERE id = ?').get(itemId).status, 'In Use');
+
+  const auditUndo = db.prepare("SELECT * FROM audit_log WHERE event_id = ? AND action = 'scan_undone' ORDER BY id DESC LIMIT 1").get(event.body.id);
+  assert.ok(auditUndo);
+  assert.ok(auditUndo.user_id);
+
+  await agent.delete(`/api/events/${event.body.id}`);
+  await agent.delete(`/api/equipment/${itemId}`);
+  await agent.delete(`/api/equipment/${second.body[0].id}`);
+  await agent.delete(`/api/equipment/${third.body[0].id}`);
+});
+
+test('excel import extracts rich text, formula results, and accurate row numbers', async () => {
+  const ExcelJS = (await import('exceljs')).default;
+  const { parseEquipmentWorkbook } = await import('../src/excel-import.js');
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Equipment');
+  sheet.addRow(['Name', 'Category', 'Brand / Model']);
+  sheet.addRow([{ richText: [{ text: 'Wireless ' }, { text: 'Mic' }] }, 'Audio', { formula: '"Shure ULXD"', result: 'Shure ULXD' }]);
+  sheet.addRow(['', 'Audio', 'Missing name row']);
+  sheet.addRow(['Moving Head', 'Lighting', { text: 'Robe MegaPointe', hyperlink: 'https://example.com' }]);
+  const buffer = await workbook.xlsx.writeBuffer();
+  const parsed = await parseEquipmentWorkbook(buffer);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.errors.length, 1);
+  assert.equal(parsed.errors[0].row, 3);
+  assert.deepEqual(parsed.rowNumbers, [2, 4]);
+  assert.equal(parsed.rows[0].name, 'Wireless Mic');
+  assert.equal(parsed.rows[0].brandModel, 'Shure ULXD');
+  assert.equal(parsed.rows[1].brandModel, 'Robe MegaPointe');
+});
+
+test('lost equipment returns 409 on pre scan until restored by Super Admin', async () => {
+  const created = await agent.post('/api/equipment').send({ name: 'Lost Speaker', category: 'Audio', quantity: 1 });
+  const itemId = created.body[0].id;
+  db.prepare("UPDATE equipment SET status = 'Lost' WHERE id = ?").run(itemId);
+  const event = await agent.post('/api/events').send({ name: 'Restore Test Event', date: '2026-12-22' });
+
+  const blocked = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'pre' });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.error, /marked Lost/i);
+
+  const restored = await agent.post(`/api/equipment/${itemId}/restore`);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.status, 'Available');
+
+  const allowed = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'pre' });
+  assert.equal(allowed.status, 201);
+
+  await agent.delete(`/api/events/${event.body.id}`);
+  await agent.delete(`/api/equipment/${itemId}`);
+});
+
+test('an item can only be scanned once per phase in the same event', async () => {
+  const created = await agent.post('/api/equipment').send({ name: 'Single Scan Mic', category: 'Audio', quantity: 1 });
+  const itemId = created.body[0].id;
+  const second = await agent.post('/api/equipment').send({ name: 'Second Scan Mic', category: 'Audio', quantity: 1 });
+  const secondId = second.body[0].id;
+  const event = await agent.post('/api/events').send({ name: 'No Duplicate Scans', date: '2026-12-23' });
+
+  const preFirst = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'pre' });
+  assert.equal(preFirst.status, 201);
+  const preSecondItem = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: secondId, phase: 'pre' });
+  assert.equal(preSecondItem.status, 201);
+
+  const preDup = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'pre' });
+  assert.equal(preDup.status, 409);
+  assert.match(preDup.body.error, /already scanned for PRE/i);
+
+  const postFirst = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'post', condition: 'Good' });
+  assert.equal(postFirst.status, 201);
+
+  const postDup = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'post', condition: 'Good' });
+  assert.equal(postDup.status, 409);
+  assert.match(postDup.body.error, /already scanned for POST/i);
+
+  const detail = await agent.get(`/api/events/${event.body.id}`);
+  const itemScans = detail.body.scans.filter((scan) => scan.equipment_id === itemId);
+  assert.equal(itemScans.length, 2);
+
+  await agent.delete(`/api/events/${event.body.id}/scans/latest?phase=post`);
+  const postAfterUndo = await agent.post(`/api/events/${event.body.id}/scans`).send({ equipmentId: itemId, phase: 'post', condition: 'Good' });
+  assert.equal(postAfterUndo.status, 201);
+
+  await agent.delete(`/api/events/${event.body.id}`);
+  await agent.delete(`/api/equipment/${itemId}`);
+  await agent.delete(`/api/equipment/${secondId}`);
+});

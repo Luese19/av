@@ -20,7 +20,18 @@ const fieldMap = {
 };
 
 function normalizeHeader(value) {
-  return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return String(cellText(value)).trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function cellText(value) {
+  if (value == null) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value === 'object') {
+    if (Array.isArray(value.richText)) return value.richText.map((part) => part.text || '').join('');
+    if ('result' in value) return cellText(value.result);
+    if ('text' in value) return cellText(value.text);
+  }
+  return String(value);
 }
 
 export async function parseEquipmentWorkbook(buffer) {
@@ -42,6 +53,7 @@ export async function parseEquipmentWorkbook(buffer) {
     throw new Error('Workbook must include Name and Category columns.');
   }
   const rows = [];
+  const rowNumbers = [];
   const errors = [];
   const maxRows = 5000;
   let rowCount = 0;
@@ -51,8 +63,7 @@ export async function parseEquipmentWorkbook(buffer) {
     const record = {};
     let hasData = false;
     for (const [col, field] of Object.entries(columnMap)) {
-      const value = row.getCell(Number(col)).value;
-      const text = value == null ? '' : String(value).trim();
+      const text = cellText(row.getCell(Number(col)).value).trim();
       if (text) hasData = true;
       record[field] = text;
     }
@@ -63,6 +74,7 @@ export async function parseEquipmentWorkbook(buffer) {
       return;
     }
     rows.push(record);
+    rowNumbers.push(rowNumber);
   });
-  return { rows, errors };
+  return { rows, rowNumbers, errors };
 }

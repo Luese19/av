@@ -3,13 +3,14 @@
   users: [],
   crew: [],
   view: 'events',
-  showCompletedOnly: false,
   showHistory: false,
   events: [],
   eventsTotal: 0,
   eventsHasMore: false,
   loadingEvents: false,
   reportEvents: [],
+  qrGallery: [],
+  qrGalleryTotal: 0,
   discrepancies: [],
   availability: null,
   availabilityEvents: [],
@@ -44,6 +45,7 @@
   cameraSubmitting: false,
   cameraBlockedCode: null,
   cameraClearFrames: 0,
+  cameraCooldownUntil: 0,
   repairSource: null
 };
 
@@ -56,29 +58,70 @@ const actionIconPaths = {
   scan: '<path d="M4 7V4h3m10 0h3v3M4 17v3h3m10 0h3v-3M7 12h10"/>',
   print: '<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5m-5 5V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m7-10 5 5 5-5M12 15V3"/>',
   check: '<path d="m5 12 4 4L19 6"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  filter: '<path d="M3 15h18M6 9l3-3 3 3M12 3v18"/>',
   open: '<path d="M14 3h7v7m-1-6-9 9"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   close: '<path d="m18 6-12 12M6 6l12 12"/>', retry: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.5-3"/>',
-  login: '<path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>'
+  login: '<path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  location: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0Z"/><circle cx="12" cy="10" r="3"/>',
+  box: '<path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z"/><path d="m3 7 9 4 9-4M12 11v10"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6.36 2.64L3 13"/>',
+  qrcode: '<rect x="3" y="3" width="5" height="5"/><rect x="16" y="3" width="5" height="5"/><rect x="3" y="16" width="5" height="5"/><rect x="16" y="16" width="5" height="5"/><rect x="9" y="9" width="6" height="6"/>',
+  document: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>',
+  mail: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+  chevronUp: '<polyline points="18 9 12 15 6 9"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  chevronLeft: '<polyline points="15 18 12 12 15 6"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  externalLink: '<path d="M18 13v6a2 2 0 0 0 2 2h6v-8h-6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 7-3 7h18s-3-2-3-7"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  alert: '<path d="m10.29 3.86-8.47 14.14A2 2 0 0 0 3.53 21h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  hash: '<line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82.33l.06.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
 };
 function buttonIcon(button) {
   if (button.classList.contains('nav-button') || button.classList.contains('event-card') || button.querySelector('svg')) return '';
+  if (button.classList.contains('back-button')) return 'chevronLeft';
   if (button.classList.contains('icon-button')) return /close|dismiss|cancel/i.test(button.getAttribute('aria-label') || '') ? 'close' : '';
   if (button.dataset.openEvent && !button.classList.contains('event-card')) return 'open';
   const text = `${button.getAttribute('aria-label') || ''} ${button.dataset.action || ''} ${button.textContent || ''}`.trim().toLowerCase();
   if (/sign out|log ?out|sign in|log ?in/.test(text)) return 'login';
+  if (/undo/.test(text)) return 'undo';
+  if (/import/.test(text)) return 'upload';
+  if (/load more/.test(text)) return 'chevronDown';
+  if (/manage kit|add kit|build kit/.test(text)) return 'layers';
   if (/mark read|resolve|complete|return/.test(text)) return 'check';
   if (/save|update|submit/.test(text)) return 'save';
   if (/delete|remove|archive/.test(text)) return 'trash';
   if (/scan|camera/.test(text)) return 'scan';
+  if (/repair|issue|flag|problem/.test(text)) return 'alert';
   if (/print/.test(text)) return 'print';
-  if (/export|download|csv/.test(text)) return 'download';
+  if (/export|download|csv|backup/.test(text)) return 'download';
   if (/search|filter/.test(text)) return 'search';
+  if (/clear/.test(text)) return 'close';
   if (/add|create|new|weekly hours|exception/.test(text)) return 'add';
   if (/edit|change/.test(text)) return 'edit';
   if (/open|view|history|details/.test(text)) return 'open';
   if (/retry|try again/.test(text)) return 'retry';
   if (/close|cancel/.test(text)) return 'close';
+  if (/user|account|access|crew|member/.test(text)) return 'user';
+  if (/calendar|availability|schedule/.test(text)) return 'calendar';
+  if (/event/.test(text)) return 'calendar';
+  if (/equipment|asset|inventory|register/.test(text)) return 'box';
+  if (/qr|label/.test(text)) return 'qrcode';
+  if (/notification|update/.test(text)) return 'bell';
+  if (/setting|preference/.test(text)) return 'gear';
   return '';
 }
 function enhanceButtonIcons(root = document) {
@@ -115,12 +158,13 @@ async function api(url, options = {}) {
   return body;
 }
 
-function notify(message) {
+function notify(message, tone = 'info') {
   const toast = $('#toast');
   toast.textContent = message;
+  toast.classList.toggle('is-error', tone === 'error');
   toast.classList.add('visible');
   clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => toast.classList.remove('visible'), 2600);
+  state.toastTimer = setTimeout(() => toast.classList.remove('visible'), tone === 'error' ? 5500 : 2800);
 }
 
 function applyTheme(theme) {
@@ -225,8 +269,8 @@ async function loadUsers() {
 }
 function renderUsers() {
   $('#usersView').innerHTML = `<div class="page-head"><div><p class="eyebrow">Administration</p><h1>User Access</h1></div></div>
-    <form id="userCreateForm" class="event-create"><div class="field"><label>Username</label><input name="username" required minlength="3"></div><div class="field"><label>Display name</label><input name="displayName" required></div><div class="field"><label>Initial password</label><input name="password" type="password" minlength="12" required></div><div class="field"><label>Role</label><select name="role"><option value="USER">User</option><option value="ADMIN">Admin</option><option value="SUPER_ADMIN">Super Admin</option></select></div><button class="button button-primary">Create account</button></form>
-    <div class="access-list">${state.users.map(user => `<article class="access-card"><div class="access-person"><strong>${escapeHTML(user.display_name)}</strong><span>@${escapeHTML(user.username)}</span></div><label class="access-field">Role<select data-user-role="${escapeHTML(user.id)}"><option value="USER" ${user.role==='USER'?'selected':''}>User</option><option value="ADMIN" ${user.role==='ADMIN'?'selected':''}>Admin</option><option value="SUPER_ADMIN" ${user.role==='SUPER_ADMIN'?'selected':''}>Super Admin</option></select></label><label class="toggle-label"><input type="checkbox" data-user-active="${escapeHTML(user.id)}" ${user.active?'checked':''}> Active</label><button class="button button-danger" data-delete-user="${escapeHTML(user.id)}" type="button" ${user.id===state.user?.id?'disabled title="You cannot delete your own account"':''}>Delete access</button></article>`).join('')}</div>`;
+    <form id="userCreateForm" class="event-create"><div class="field"><label>Username</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8h5a3 3 0 0 0 0-6h-6a3 3 0 0 0-3 3.14M10 20h5a5 5 0 0 0 0-10h-4a5 5 0 0 0 0 10z"/></svg><input name="username" required minlength="3"></div></div><div class="field"><label>Display name</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><input name="displayName" required></div></div><div class="field"><label>Initial password</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><input name="password" type="password" minlength="12" required></div></div><div class="field"><label>Role</label><select name="role"><option value="USER">User</option><option value="ADMIN">Admin</option><option value="SUPER_ADMIN">Super Admin</option></select></div><button class="button button-primary">Create account</button></form>
+    <div class="access-list">${state.users.map(user => `<article class="access-card"><div class="access-person"><span class="access-avatar" aria-hidden="true">${escapeHTML(user.display_name.charAt(0))}</span><div><strong>${escapeHTML(user.display_name)}</strong><span>@${escapeHTML(user.username)}</span></div></div><label class="access-field">Role<select data-user-role="${escapeHTML(user.id)}"><option value="USER" ${user.role==='USER'?'selected':''}>User</option><option value="ADMIN" ${user.role==='ADMIN'?'selected':''}>Admin</option><option value="SUPER_ADMIN" ${user.role==='SUPER_ADMIN'?'selected':''}>Super Admin</option></select></label><label class="toggle-label"><input type="checkbox" data-user-active="${escapeHTML(user.id)}" ${user.active?'checked':''}> Active</label><button class="button button-danger" data-delete-user="${escapeHTML(user.id)}" type="button" ${user.id===state.user?.id?'disabled title="You cannot delete your own account"':''}>Delete access</button></article>`).join('')}</div>`;
 }
 async function loadNotifications({ quiet = false } = {}) {
   if (!state.user) return;
@@ -253,7 +297,7 @@ async function loadDiscrepancies() {
 }
 function renderDiscrepancies() {
   const cards = state.discrepancies.map(item => `<article class="discrepancy-card">
-    <div class="discrepancy-info"><p class="eyebrow">${escapeHTML(prettyDate(item.event_date))} / ${escapeHTML(item.function_room || 'Event')}</p><h2>${escapeHTML(item.event_name)}</h2><strong>${escapeHTML(item.equipment_id)} / ${escapeHTML(item.equipment_name)}</strong><span>${escapeHTML(item.category)} / Deployed ${escapeHTML(prettyTime(item.detected_at))}</span><button class="button" type="button" data-review-event="${escapeHTML(item.event_id)}">Open event</button></div>
+    <div class="discrepancy-info"><p class="eyebrow">${escapeHTML(prettyDate(item.event_date))} / ${escapeHTML(item.function_room || 'Event')}</p><h2>${escapeHTML(item.event_name)}</h2><strong><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:13px;height:13px;flex:0 0 13px;stroke-width:1.3;margin-right:6px;color:var(--accent-text)">${actionIconPaths.alert}</svg>${escapeHTML(item.equipment_id)} / ${escapeHTML(item.equipment_name)}</strong><span>${escapeHTML(item.category)} / Deployed ${escapeHTML(prettyTime(item.detected_at))}</span><button class="button" type="button" data-review-event="${escapeHTML(item.event_id)}">Open event</button></div>
     <form class="discrepancy-review-form" data-event-id="${escapeHTML(item.event_id)}" data-equipment-id="${escapeHTML(item.equipment_id)}"><label class="field"><span>Review outcome</span><select name="resolution" required><option value="CONFIRMED_LOST">Confirmed lost</option><option value="RETURNED_LATE">Returned late</option><option value="DATA_ENTRY_ERROR">Data entry error</option><option value="OTHER">Other</option></select></label><label class="field"><span>Manager note</span><textarea name="note" maxlength="1000" placeholder="Add context for the audit trail"></textarea></label><button class="button button-primary" type="submit">Resolve discrepancy</button></form>
   </article>`).join('');
   $('#reviewView').innerHTML = `<div class="page-head"><div><p class="eyebrow">Manager review</p><h1>Equipment discrepancies</h1><p class="muted">Unresolved returns from completed events. Late return scans remain here until reviewed.</p></div><span class="status-chip ${state.discrepancies.length ? 'warn' : 'good'}">${state.discrepancies.length} open</span></div>
@@ -290,16 +334,52 @@ async function loadAvailability() {
     $('#availabilityView').innerHTML = `<div class="empty-state"><strong>Availability could not be loaded.</strong><p>${escapeHTML(error.message)}</p></div>`;
   }
 }
+const avDayShort = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const avIcon = (key, cls = '') => `<svg class="av-icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${actionIconPaths[key]}</svg>`;
+function avStatusTone(status) {
+  if (status === 'AVAILABLE') return 'good';
+  return ['INACTIVE', 'UNAVAILABLE', 'PARTIAL', 'CONFLICT', 'NOT_SET', 'INCOMPLETE_EVENT'].includes(status || '') ? 'warn' : '';
+}
 function renderAdminAvailability() {
   const data = state.availability;
-  const rules = data.rules.map(rule => `<article class="availability-entry"><div class="availability-entry-main"><span class="availability-day">${weekdays[rule.weekday]}</span><strong>${escapeHTML(rule.start_time)} <span aria-hidden="true">&ndash;</span> ${escapeHTML(rule.end_time)}</strong><span>${rule.effective_from || rule.effective_until ? `Effective ${escapeHTML(rule.effective_from || 'any date')} to ${escapeHTML(rule.effective_until || 'any date')}` : 'Repeats every week'}</span></div><button class="button button-quiet button-danger" type="button" data-delete-availability-rule="${escapeHTML(rule.id)}" aria-label="Remove ${weekdays[rule.weekday]} availability">Remove</button></article>`).join('');
-  const overrides = data.overrides.map(item => `<article class="availability-entry"><div class="availability-entry-main"><span class="availability-day">${escapeHTML(prettyDate(item.event_date))}</span><strong>${item.start_time ? `${escapeHTML(item.start_time)} <span aria-hidden="true">&ndash;</span> ${escapeHTML(item.end_time)}` : 'All day'} <span class="status-chip ${item.status === 'AVAILABLE' ? 'good' : 'warn'}">${item.status === 'AVAILABLE' ? 'Available' : 'Unavailable'}</span></strong>${item.note ? `<span>${escapeHTML(item.note)}</span>` : '<span>Date-specific schedule change</span>'}</div><button class="button button-quiet button-danger" type="button" data-delete-availability-override="${escapeHTML(item.id)}" aria-label="Remove exception for ${escapeHTML(item.event_date)}">Remove</button></article>`).join('');
-  const assigned = data.events.map(event => `<article class="availability-entry"><div class="availability-entry-main"><span class="availability-day">${escapeHTML(prettyDate(event.event_date))}</span><strong>${escapeHTML(event.name)}</strong><span>${escapeHTML(event.setup_time || event.event_start_time || 'Time not set')} <span aria-hidden="true">&ndash;</span> ${escapeHTML(event.event_end_time || 'End not set')} · ${escapeHTML(event.function_room || 'Room not set')}</span></div><span class="status-chip">${escapeHTML(event.status.replaceAll('_', ' '))}</span></article>`).join('');
-  $('#availabilityView').innerHTML = `<div class="page-head availability-head"><div><p class="eyebrow">Crew schedule <span class="eyebrow-separator">/</span> ${escapeHTML(data.timezone)}</p><h1>My availability</h1><p class="muted">Keep your regular hours current. Add an exception when a specific date is different.</p></div></div>
-    <div class="availability-summary"><article><span>Weekly windows</span><strong>${data.rules.length}</strong><small>Repeating schedule entries</small></article><article><span>Date exceptions</span><strong>${data.overrides.length}</strong><small>Specific day changes</small></article><article><span>Upcoming assignments</span><strong>${data.events.length}</strong><small>Events you are assigned to</small></article></div>
-    <section class="availability-layout"><article class="availability-panel"><div class="panel-heading"><div><p class="eyebrow">Regular schedule</p><h2>Weekly availability</h2><p class="muted">Add the time ranges when you can take an event assignment.</p></div></div><form id="availabilityRuleForm" class="availability-form"><label class="field"><span>Day of week</span><select name="weekday">${weekdays.map((day,index)=>`<option value="${index}">${day}</option>`).join('')}</select></label><label class="field"><span>Available from</span><input name="startTime" type="time" required></label><label class="field"><span>Available until</span><input name="endTime" type="time" required></label><label class="field"><span>Starts on <small>(optional)</small></span><input name="effectiveFrom" type="date"></label><label class="field"><span>Ends on <small>(optional)</small></span><input name="effectiveUntil" type="date"></label><div class="form-submit-row"><button class="button button-primary" type="submit">Add weekly hours</button></div></form><div class="availability-list">${rules || '<div class="availability-empty"><strong>No weekly hours yet</strong><span>Add a repeating schedule so managers can see when you are available.</span></div>'}</div></article>
-    <article class="availability-panel"><div class="panel-heading"><div><p class="eyebrow">One-time change</p><h2>Date exception</h2><p class="muted">Block a date, or mark extra availability outside your normal hours.</p></div></div><form id="availabilityOverrideForm" class="availability-form"><label class="field"><span>Date</span><input name="eventDate" type="date" required></label><label class="field"><span>Change to</span><select name="status"><option value="UNAVAILABLE">Unavailable</option><option value="AVAILABLE">Available</option></select></label><label class="field"><span>From <small>(optional)</small></span><input name="startTime" type="time"></label><label class="field"><span>Until <small>(optional)</small></span><input name="endTime" type="time"></label><label class="field field-span-all"><span>Note <small>(optional)</small></span><input name="note" maxlength="500" placeholder="Vacation, appointment, extra shift"></label><div class="form-submit-row"><button class="button button-primary" type="submit">Add date exception</button><small class="muted">Leave both times blank to apply all day.</small></div></form><div class="availability-list">${overrides || '<div class="availability-empty"><strong>No date exceptions</strong><span>Changes for specific dates will appear here.</span></div>'}</div></article></section>
-    <section class="availability-panel assigned-events"><div class="panel-heading"><div><p class="eyebrow">Your event calendar</p><h2>Upcoming assigned events</h2><p class="muted">Event times are shown in ${escapeHTML(data.timezone)}.</p></div></div><div class="availability-list">${assigned || '<div class="availability-empty"><strong>No upcoming assignments</strong><span>Events assigned to you will appear here.</span></div>'}</div></section>`;
+  const rulesByDay = {};
+  data.rules.forEach(rule => { rulesByDay[rule.weekday] = rule; });
+  const today = new Date().getDay();
+  const weekGrid = weekdays.map((day, index) => {
+    const rule = rulesByDay[index];
+    const has = Boolean(rule);
+    const isToday = index === today;
+    return `<div class="av-day ${isToday ? 'av-today' : ''} ${has ? 'av-has' : 'av-off'}" data-weekday="${index}">
+      <div class="av-day-head"><span class="av-day-name">${avDayShort[index]}</span>${isToday ? '<span class="av-day-tag">today</span>' : ''}</div>
+      ${has ? `<div class="av-window"><span class="av-window-time">${escapeHTML(rule.start_time)} &ndash; ${escapeHTML(rule.end_time)}</span>${rule.effective_from || rule.effective_until ? `<span class="av-window-note">Effective ${escapeHTML(rule.effective_from || 'any')} &ndash; ${escapeHTML(rule.effective_until || 'any')}</span>` : ''}</div>` : '<div class="av-off-text">Not set</div>'}
+      ${has ? `<button class="av-remove" data-delete-availability-rule="${escapeHTML(rule.id)}" aria-label="Remove ${day} availability" title="Remove">${avIcon('close', 'av-remove-icon')}</button>` : ''}
+    </div>`;
+  }).join('');
+  const overrides = data.overrides.map(item => {
+    const tone = avStatusTone(item.status);
+    const isAvail = item.status === 'AVAILABLE';
+    return `<article class="av-item" data-override-id="${escapeHTML(item.id)}">
+      <div class="av-item-main">
+        <span class="av-item-date">${escapeHTML(prettyDate(item.event_date))}</span>
+        <div class="av-status"><span class="av-dot av-dot-${tone || 'brand'}" aria-hidden="true"></span><span>${isAvail ? (item.start_time ? `${escapeHTML(item.start_time)} &ndash; ${escapeHTML(item.end_time)}` : 'Available all day') : item.status.replaceAll('_', ' ')}</span></div>
+        ${item.note ? `<span class="av-item-note">${escapeHTML(item.note)}</span>` : ''}
+      </div>
+      <button class="av-remove" data-delete-availability-override="${escapeHTML(item.id)}" aria-label="Remove exception for ${escapeHTML(item.event_date)}" title="Remove">${avIcon('close', 'av-remove-icon')}</button>
+    </article>`;
+  }).join('');
+  const assigned = data.events.map(event => `<article class="av-item" data-event-id="${escapeHTML(event.id)}">
+    <div class="av-item-main">
+      <span class="av-item-date">${escapeHTML(prettyDate(event.event_date))}</span>
+      <div class="av-status"><span class="av-dot av-dot-brand" aria-hidden="true"></span><span>${escapeHTML(event.name)}</span></div>
+      <span class="av-item-note">${escapeHTML(event.setup_time || event.event_start_time || 'Time not set')} &ndash; ${escapeHTML(event.event_end_time || 'End not set')} &middot; ${escapeHTML(event.function_room || 'Room not set')}</span>
+    </div>
+    <span class="av-chip">${escapeHTML(event.status.replaceAll('_', ' '))}</span>
+  </article>`).join('');
+  $('#availabilityView').innerHTML = `<div class="page-head availability-head"><div><p class="eyebrow">My schedule</p><h1>My availability</h1><p class="muted">Keep your weekly hours current. Add an exception when a specific date differs.</p></div></div>
+    <div class="av-metrics"><article class="av-metric"><div class="av-icon-wrap">${avIcon('calendar')}</div><div><span class="av-metric-label">Weekly windows</span><strong class="av-metric-value">${data.rules.length}</strong><small>Repeating schedule entries</small></div></article><article class="av-metric"><div class="av-icon-wrap">${avIcon('clock')}</div><div><span class="av-metric-label">Date exceptions</span><strong class="av-metric-value">${data.overrides.length}</strong><small>Specific day changes</small></div></article><article class="av-metric"><div class="av-icon-wrap">${avIcon('user')}</div><div><span class="av-metric-label">Upcoming assignments</span><strong class="av-metric-value">${data.events.length}</strong><small>Events you are assigned to</small></div></article></div>
+    <section class="av-panel"><div class="av-panel-head"><div><p class="eyebrow">Weekly schedule</p><h2>Regular hours</h2><p class="muted">Your repeating availability across the week.</p></div></div><div class="av-week">${weekGrid}</div><form id="availabilityRuleForm" class="av-form"><label class="field"><span>Day of week</span><select name="weekday">${weekdays.map((day, index) => `<option value="${index}">${day}</option>`).join('')}</select></label><label class="field"><span>Available from</span><input name="startTime" type="time" required></label><label class="field"><span>Available until</span><input name="endTime" type="time" required></label><label class="field"><span>Starts on <small>(optional)</small></span><input name="effectiveFrom" type="date"></label><label class="field"><span>Ends on <small>(optional)</small></span><input name="effectiveUntil" type="date"></label><div class="av-form-actions"><button class="button button-primary" type="submit">Add weekly hours</button></div></form></section>
+    <section class="av-panel"><div class="av-panel-head"><div><p class="eyebrow">Date exceptions</p><h2>One-time changes</h2><p class="muted">Block a date, or mark extra availability outside your normal hours.</p></div></div><form id="availabilityOverrideForm" class="av-form"><label class="field"><span>Date</span><input name="eventDate" type="date" required></label><label class="field"><span>Change to</span><select name="status"><option value="UNAVAILABLE">Unavailable</option><option value="AVAILABLE">Available</option></select></label><label class="field"><span>From <small>(optional)</small></span><input name="startTime" type="time"></label><label class="field"><span>Until <small>(optional)</small></span><input name="endTime" type="time"></label><label class="field"><span>Note <small>(optional)</small></span><input name="note" maxlength="500" placeholder="Vacation, appointment, extra shift"></label><div class="av-form-actions"><button class="button button-primary" type="submit">Add exception</button><small class="muted">Leave both times blank to apply all day.</small></div></form><div class="av-list">${overrides || '<div class="av-empty"><strong>No date exceptions</strong><span>Changes for specific dates will appear here.</span></div>'}</div></section>
+    <section class="av-panel"><div class="av-panel-head"><div><p class="eyebrow">Assignments</p><h2>Upcoming events</h2><p class="muted">Events you are assigned to, shown in ${escapeHTML(data.timezone)}.</p></div></div><div class="av-list">${assigned || '<div class="av-empty"><strong>No upcoming assignments</strong><span>Events assigned to you will appear here.</span></div>'}</div></section>`;
 }
 function renderSuperAvailability() {
   const data = state.availability;
@@ -308,49 +388,46 @@ function renderSuperAvailability() {
   const candidates = state.availabilityCandidates?.candidates || [];
   const candidateById = new Map(candidates.map(person => [person.id, person]));
   const options = state.availabilityEvents.map(event => `<option value="${escapeHTML(event.id)}" ${event.id === selectedId ? 'selected' : ''}>${escapeHTML(prettyDate(event.event_date))} / ${escapeHTML(event.name)}</option>`).join('');
-  const roster = data.crew.map(person => {
-    const candidate = candidateById.get(person.id);
-    const availabilityStatus = candidate?.conflicts.length ? 'CONFLICT' : candidate?.availability.status || (person.active ? '' : 'INACTIVE');
-    const statusLabel = availabilityStatus ? availabilityStatus.replaceAll('_', ' ') : 'Select an event';
-    const statusTone = availabilityStatus === 'AVAILABLE' ? 'good' : ['INACTIVE', 'UNAVAILABLE', 'PARTIAL', 'NOT_SET', 'INCOMPLETE_EVENT', 'CONFLICT'].includes(availabilityStatus) ? 'warn' : '';
-    const weekly = weekdays.map((day, index) => {
-      const hours = person.rules.filter(rule => rule.weekday === index).map(rule => `${escapeHTML(rule.start_time)}–${escapeHTML(rule.end_time)}`).join(', ');
-      return `<div class="weekly-day"><span>${day.slice(0, 3)}</span><strong>${hours || '—'}</strong></div>`;
-    }).join('');
-    const exceptions = person.overrides.slice(0, 3).map(item => `<span class="roster-detail"><b>${escapeHTML(prettyDate(item.event_date))}</b> ${item.status === 'AVAILABLE' ? 'Extra availability' : 'Unavailable'}${item.start_time ? ` · ${escapeHTML(item.start_time)}–${escapeHTML(item.end_time)}` : ' · All day'}${item.note ? ` · ${escapeHTML(item.note)}` : ''}</span>`).join('');
-    const upcoming = person.assignments.slice(0, 2).map(item => `<span class="roster-detail"><b>${escapeHTML(prettyDate(item.event_date))}</b> ${escapeHTML(item.event_name)}${item.setup_time ? ` · ${escapeHTML(item.setup_time)}–${escapeHTML(item.event_end_time || item.event_start_time || '')}` : ''}</span>`).join('');
-    const initials = person.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase();
-    const searchText = `${person.name} ${person.role} ${person.admin_name || ''}`.toLowerCase();
-    const hasSchedule = person.rules.length > 0 || person.overrides.length > 0;
-    return `<article class="crew-availability-card" data-search="${escapeHTML(searchText)}" data-active="${person.active}" data-linked="${Boolean(person.user_id)}" data-scheduled="${hasSchedule}">
-      <div class="roster-card-header"><div class="roster-person"><span class="roster-avatar" aria-hidden="true">${escapeHTML(initials)}</span><div><strong>${escapeHTML(person.name)}</strong><span>${escapeHTML(person.role || 'Crew member')}</span></div></div><div class="roster-badges"><span class="status-chip ${person.active ? 'good' : 'warn'}">${person.active ? 'Active' : 'Inactive'}</span><span class="status-chip ${person.user_id ? 'good' : 'warn'}">${person.user_id ? `Admin · ${escapeHTML(person.admin_name || 'Linked')}` : 'No Admin linked'}</span><span class="status-chip ${statusTone}">${escapeHTML(statusLabel)}</span></div></div>
-      <div class="roster-schedule-block"><div class="roster-section-title"><strong>Weekly availability</strong><span>${person.rules.length} repeating window${person.rules.length === 1 ? '' : 's'}</span></div><div class="weekly-schedule">${weekly}</div></div>
-      <div class="roster-card-details"><div class="roster-detail-block"><div class="roster-section-title"><strong>Date exceptions</strong><span>${person.overrides.length}</span></div>${exceptions || '<span class="roster-detail">No upcoming exceptions</span>'}${person.overrides.length > 3 ? `<span class="roster-detail">And ${person.overrides.length - 3} more exceptions</span>` : ''}</div><div class="roster-detail-block"><div class="roster-section-title"><strong>Upcoming assignments</strong><span>${person.assignments.length}</span></div>${upcoming || '<span class="roster-detail">No assigned events</span>'}${person.assignments.length > 2 ? `<span class="roster-detail">And ${person.assignments.length - 2} more events</span>` : ''}</div></div>
-    </article>`;
-  }).join('');
   const activeCrew = data.crew.filter(person => person.active).length;
   const needsLink = data.crew.filter(person => person.active && !person.user_id).length;
   const noSchedule = data.crew.filter(person => person.active && !person.rules.length && !person.overrides.length).length;
   const setupNeeded = data.crew.filter(person => person.active && (!person.user_id || (!person.rules.length && !person.overrides.length))).length;
+  const candidateEvent = state.availabilityCandidates?.event;
   const availableCount = candidates.filter(person => person.active && person.availability.status === 'AVAILABLE' && !person.conflicts.length).length;
   const needsReview = candidates.filter(person => person.active && (person.conflicts.length || !['AVAILABLE', 'INACTIVE'].includes(person.availability.status))).length;
-  const candidateEvent = state.availabilityCandidates?.event;
-  $('#availabilityView').innerHTML = `<div class="page-head availability-head"><div><p class="eyebrow">Staff planning <span class="eyebrow-separator">/</span> ${escapeHTML(data.timezone)}</p><h1>Crew availability</h1><p class="muted">Compare crew schedules with event hours, identify gaps, and manage assignments.</p></div></div>
-    <div class="availability-summary"><article><span>Active crew</span><strong>${activeCrew}</strong><small>${data.crew.length} crew profiles</small></article><article><span>Available for event</span><strong>${candidateEvent ? availableCount : '—'}</strong><small>${candidateEvent ? `of ${activeCrew} active crew` : 'Choose an event below'}</small></article><article><span>Needs review</span><strong>${candidateEvent ? needsReview : '—'}</strong><small>${candidateEvent ? 'Unavailable or incomplete hours' : 'Availability check pending'}</small></article><article><span>Setup needed</span><strong>${setupNeeded}</strong><small>${noSchedule} schedules · ${needsLink} Admin links</small></article></div>
-    <section class="availability-panel assignment-panel"><div class="panel-heading"><div><p class="eyebrow">Event staffing</p><h2>Assign crew to an event</h2><p class="muted">Availability covers setup through event end. Overlapping event assignments are blocked.</p></div></div><label class="field event-select-field"><span>Upcoming event</span><select id="availabilityEventSelect"><option value="">Choose an event</option>${options}</select></label>${candidateEvent ? `<div class="selected-event-summary"><div><span class="eyebrow">Selected event</span><strong>${escapeHTML(candidateEvent.name)}</strong></div><span>${escapeHTML(prettyDate(candidateEvent.event_date))}</span><span>${escapeHTML(candidateEvent.setup_time || candidateEvent.event_start_time || 'Setup time not set')}–${escapeHTML(candidateEvent.event_end_time || 'End time not set')}</span><span>${escapeHTML(candidateEvent.function_room || 'Room not set')}</span><span class="status-chip">${escapeHTML(state.availabilityEvents.find(item => item.id === selectedId)?.status?.replaceAll('_', ' ') || 'Scheduled')}</span></div>` : ''}${selectedId && state.availabilityCandidates ? `<form id="crewAssignmentForm" data-event-id="${escapeHTML(selectedId)}"><div class="candidate-list">${candidates.map(person => {
+  const roster = data.crew.map(person => {
+    const candidate = candidateById.get(person.id);
+    const availabilityStatus = candidate?.conflicts.length ? 'CONFLICT' : candidate?.availability.status || (person.active ? '' : 'INACTIVE');
+    const tone = avStatusTone(availabilityStatus);
+    const initials = person.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase();
+    const searchText = `${person.name} ${person.role} ${person.admin_name || ''}`.toLowerCase();
+    const hasSchedule = person.rules.length > 0 || person.overrides.length > 0;
+    const spark = weekdays.map((_, index) => `<span class="av-spark ${person.rules.some(r => r.weekday === index) ? 'av-spark-on' : 'av-spark-off'}" aria-hidden="true"></span>`).join('');
+    const upcoming = person.assignments.slice(0, 2).map(item => `<span class="av-upcoming">${escapeHTML(prettyDate(item.event_date))} &middot; ${escapeHTML(item.event_name)}</span>`).join('');
+    return `<article class="av-card" data-search="${escapeHTML(searchText)}" data-active="${person.active}" data-linked="${Boolean(person.user_id)}" data-scheduled="${hasSchedule}">
+      <div class="av-card-head"><div class="av-person"><span class="av-avatar">${escapeHTML(initials)}</span><div><strong>${escapeHTML(person.name)}</strong><span>${escapeHTML(person.role || 'Crew member')}</span></div></div><div class="av-badges"><span class="av-chip ${person.active ? 'av-chip-good' : 'av-chip-warn'}">${person.active ? 'Active' : 'Inactive'}</span><span class="av-chip ${person.user_id ? 'av-chip-good' : 'av-chip-warn'}">${person.user_id ? 'Admin linked' : 'No login'}</span><span class="av-chip av-chip-${tone || 'neutral'}">${availabilityStatus ? availabilityStatus.replaceAll('_', ' ') : 'No schedule'}</span></div></div>
+      <div class="av-card-body"><div class="av-sparkline">${spark}</div><div class="av-meta">${person.rules.length ? `<span><strong>${person.rules.length}</strong> weekly window${person.rules.length === 1 ? '' : 's'}</span>` : ''}${person.overrides.length ? `<span><strong>${person.overrides.length}</strong> exception${person.overrides.length === 1 ? '' : 's'}</span>` : ''}</div>${upcoming ? `<div class="av-upcoming-list">${upcoming}</div>` : ''}</div>
+    </article>`;
+  }).join('');
+  $('#availabilityView').innerHTML = `<div class="page-head availability-head"><div><p class="eyebrow">Staff planning</p><h1>Crew availability</h1><p class="muted">Compare crew schedules with event hours, identify gaps, and manage assignments.</p></div></div>
+    <div class="av-metrics"><article class="av-metric"><div class="av-icon-wrap">${avIcon('users')}</div><div><span class="av-metric-label">Active crew</span><strong class="av-metric-value">${activeCrew}</strong><small>${data.crew.length} crew profiles</small></div></article><article class="av-metric"><div class="av-icon-wrap ${availableCount ? 'av-icon-good' : ''}">${avIcon('check')}</div><div><span class="av-metric-label">Available for event</span><strong class="av-metric-value">${candidateEvent ? availableCount : '—'}</strong><small>${candidateEvent ? `of ${activeCrew} active crew` : 'Choose an event below'}</small></div></article><article class="av-metric"><div class="av-icon-wrap ${needsReview ? 'av-icon-warn' : ''}">${avIcon('alert')}</div><div><span class="av-metric-label">Needs review</span><strong class="av-metric-value">${candidateEvent ? needsReview : '—'}</strong><small>${candidateEvent ? 'Unavailable or incomplete hours' : 'Availability check pending'}</small></div></article><article class="av-metric"><div class="av-icon-wrap ${setupNeeded ? 'av-icon-warn' : ''}">${avIcon('clock')}</div><div><span class="av-metric-label">Setup needed</span><strong class="av-metric-value">${setupNeeded}</strong><small>${noSchedule} schedules &middot; ${needsLink} Admin links</small></div></article></div>
+    <section class="av-panel assignment-panel"><div class="av-panel-head"><div class="av-panel-heading"><span class="av-panel-icon" aria-hidden="true">${avIcon('users')}</span><div><p class="eyebrow">Event staffing</p><h2>Assign crew</h2><p class="muted">Availability covers setup through event end. Overlapping assignments are blocked.</p></div></div></div><label class="field av-event-select"><span>Upcoming event</span><select id="availabilityEventSelect"><option value="">Choose an event</option>${options}</select></label>${candidateEvent ? `<div class="av-selected-event"><span class="av-selected-icon" aria-hidden="true">${avIcon('calendar')}</span><div><span class="av-eyebrow">Selected event</span><strong>${escapeHTML(candidateEvent.name)}</strong></div><div class="av-selected-meta"><span>${escapeHTML(prettyDate(candidateEvent.event_date))}</span><span>${escapeHTML(candidateEvent.setup_time || candidateEvent.event_start_time || 'Setup time not set')} &ndash; ${escapeHTML(candidateEvent.event_end_time || 'End time not set')}</span><span>${escapeHTML(candidateEvent.function_room || 'Room not set')}</span></div><span class="av-chip">${escapeHTML(state.availabilityEvents.find(item => item.id === selectedId)?.status?.replaceAll('_', ' ') || 'Scheduled')}</span></div>` : ''}${selectedId && state.availabilityCandidates ? `<form id="crewAssignmentForm" data-event-id="${escapeHTML(selectedId)}"><div class="av-candidate-list">${candidates.map(person => {
       const conflict = person.conflicts.length > 0; const checked = person.assigned; const canSelect = person.active && !conflict; const needsOverride = checked && person.availability.status !== 'AVAILABLE';
-      return `<article class="candidate-row"><label class="candidate-select"><input type="checkbox" name="crewId" value="${escapeHTML(person.id)}" data-assignment-choice data-availability-status="${escapeHTML(person.availability.status)}" ${checked ? 'checked' : ''} ${canSelect ? '' : 'disabled'}><span><strong>${escapeHTML(person.name)}</strong>${person.admin_name ? `<small>${escapeHTML(person.admin_name)}</small>` : '<small>No linked Admin login</small>'}</span></label><div class="candidate-status"><span class="status-chip ${person.availability.status === 'AVAILABLE' ? 'good' : person.availability.status === 'INACTIVE' || conflict ? 'warn' : ''}">${escapeHTML(person.availability.status.replaceAll('_', ' '))}</span><small>${escapeHTML(person.availability.reason || '')}${conflict ? ` Conflicts with ${escapeHTML(person.conflicts.map(item => item.eventName).join(', '))}.` : ''}</small></div><label class="field candidate-override" ${checked && person.availability.status !== 'AVAILABLE' ? '' : 'hidden'}><span>Override reason</span><input name="overrideReason_${escapeHTML(person.id)}" data-override-reason="${escapeHTML(person.id)}" value="${escapeHTML(person.override_reason || '')}" placeholder="Required for unavailable or not set" ${needsOverride ? 'required' : ''}></label></article>`;
-    }).join('') || '<div class="availability-empty"><strong>No crew members to show</strong><span>Add crew profiles to start assigning people.</span></div>'}</div><div class="form-submit-row assignment-submit"><button class="button button-primary" type="submit">Save crew assignments</button><span class="muted">${candidates.filter(person => person.assigned).length} currently assigned</span></div></form>` : state.availabilityCandidatesLoading ? '<div class="availability-loading"><span class="loading-spinner" aria-hidden="true"></span>Checking crew schedules…</div>' : '<div class="availability-empty"><strong>Select an event</strong><span>Choose an upcoming event to check coverage and manage assignments.</span></div>'}</section>
-    <section class="availability-panel roster-panel"><div class="panel-heading"><div><p class="eyebrow">Crew directory</p><h2>Schedule overview</h2><p class="muted">Weekly hours, date exceptions, account links, and upcoming assignments.</p></div><span id="availabilityCrewCount" class="status-chip">${data.crew.length} crew members</span></div><div class="roster-tools"><label class="field"><span>Search crew</span><input id="availabilityCrewSearch" type="search" value="${escapeHTML(state.availabilityCrewSearch)}" placeholder="Name, role, or Admin account"></label><label class="field"><span>Filter</span><select id="availabilityCrewFilter"><option value="ALL" ${state.availabilityCrewFilter === 'ALL' ? 'selected' : ''}>All crew</option><option value="NEEDS_SETUP" ${state.availabilityCrewFilter === 'NEEDS_SETUP' ? 'selected' : ''}>Needs setup</option><option value="NO_SCHEDULE" ${state.availabilityCrewFilter === 'NO_SCHEDULE' ? 'selected' : ''}>No schedule</option><option value="UNLINKED" ${state.availabilityCrewFilter === 'UNLINKED' ? 'selected' : ''}>No Admin link</option><option value="INACTIVE" ${state.availabilityCrewFilter === 'INACTIVE' ? 'selected' : ''}>Inactive</option></select></label></div><div class="crew-availability-list">${roster || '<div class="availability-empty"><strong>No crew profiles yet</strong><span>Add a profile in the Crew section to start scheduling.</span></div>'}</div><div id="availabilityRosterEmpty" class="availability-empty" hidden><strong>No matching crew</strong><span>Try a different search or filter.</span></div></section>`;
+      const statusTone = avStatusTone(person.availability.status);
+      const rowClass = `av-candidate-row${conflict ? ' is-conflict' : ''}${checked ? ' is-assigned' : ''}`;
+      const stateIcon = conflict ? `<span class="av-candidate-state av-candidate-state-warn" title="Scheduling conflict" aria-hidden="true">${avIcon('alert')}</span>` : checked ? `<span class="av-candidate-state av-candidate-state-good" title="Assigned" aria-hidden="true">${avIcon('check')}</span>` : '';
+      return `<article class="${rowClass}"><label class="av-candidate-select"><input type="checkbox" name="crewId" value="${escapeHTML(person.id)}" data-assignment-choice data-availability-status="${escapeHTML(person.availability.status)}" ${checked ? 'checked' : ''} ${canSelect ? '' : 'disabled'}><span class="av-avatar-small">${escapeHTML(person.name.charAt(0))}</span>${stateIcon}<span><strong>${escapeHTML(person.name)}</strong>${person.admin_name ? `<span class="av-small">${escapeHTML(person.admin_name)}</span>` : '<span class="av-small av-small-muted">No linked login</span>'}</span></label><div class="av-candidate-status"><span class="av-chip av-chip-${statusTone || 'neutral'}">${escapeHTML(person.availability.status.replaceAll('_', ' '))}</span><span class="av-small av-small-muted">${escapeHTML(person.availability.reason || '')}${conflict ? ` &middot; Conflicts with ${escapeHTML(person.conflicts.map(item => item.eventName).join(', '))}.` : ''}</span></div>${person.availability.status !== 'AVAILABLE' ? `<label class="field av-override" ${checked ? '' : 'hidden'}><span>Override reason</span><input name="overrideReason_${escapeHTML(person.id)}" data-override-reason="${escapeHTML(person.id)}" value="${escapeHTML(person.override_reason || '')}" placeholder="Explain why this crew member is assigned outside recorded availability" ${needsOverride ? 'required' : ''}></label>` : ''}</article>`;
+    }).join('') || '<div class="av-empty"><strong>No crew members to show</strong><span>Add crew profiles to start assigning people.</span></div>'}</div><div class="av-form-actions"><button class="button button-primary" type="submit">Save crew assignments</button><span id="availabilityAssignedCount" class="av-small av-small-muted">${avIcon('users')} ${candidates.filter(person => person.assigned).length} currently selected</span></div></form>` : state.availabilityCandidatesLoading ? '<div class="av-loading"><span class="loading-spinner" aria-hidden="true"></span>Checking crew schedules&hellip;</div>' : '<div class="av-empty"><strong>Select an event</strong><span>Choose an upcoming event to check coverage and manage assignments.</span></div>'}</section>
+    <section class="av-panel roster-panel"><div class="av-panel-head"><div><p class="eyebrow">Crew directory</p><h2>Schedule overview</h2><p class="muted">Weekly hours, exceptions, account links, and upcoming assignments.</p></div><span id="availabilityCrewCount" class="av-chip av-chip-brand">${data.crew.length} crew members</span></div><div class="av-roster-tools"><label class="field"><span>Search crew</span><input id="availabilityCrewSearch" type="search" value="${escapeHTML(state.availabilityCrewSearch)}" placeholder="Name, role, or Admin account"></label><label class="field"><span>Filter</span><select id="availabilityCrewFilter"><option value="ALL" ${state.availabilityCrewFilter === 'ALL' ? 'selected' : ''}>All crew</option><option value="NEEDS_SETUP" ${state.availabilityCrewFilter === 'NEEDS_SETUP' ? 'selected' : ''}>Needs setup</option><option value="NO_SCHEDULE" ${state.availabilityCrewFilter === 'NO_SCHEDULE' ? 'selected' : ''}>No schedule</option><option value="UNLINKED" ${state.availabilityCrewFilter === 'UNLINKED' ? 'selected' : ''}>No Admin link</option><option value="INACTIVE" ${state.availabilityCrewFilter === 'INACTIVE' ? 'selected' : ''}>Inactive</option></select></label></div><div class="av-roster-list">${roster || '<div class="av-empty"><strong>No crew profiles yet</strong><span>Add a profile in the Crew section to start scheduling.</span></div>'}</div><div id="availabilityRosterEmpty" class="av-empty" hidden><strong>No matching crew</strong><span>Try a different search or filter.</span></div></section>`;
   filterAvailabilityRoster();
 }
 function filterAvailabilityRoster() {
-  const list = $('#availabilityView .crew-availability-list');
+  const list = $('#availabilityView .av-roster-list');
   if (!list) return;
   const query = (state.availabilityCrewSearch || '').trim().toLowerCase();
   const filter = state.availabilityCrewFilter || 'ALL';
   let visible = 0;
-  const cards = $$('.crew-availability-card', list);
+  const cards = $$('.av-card', list);
   cards.forEach(card => {
     const matchesQuery = !query || card.dataset.search.includes(query);
     const matchesFilter = filter === 'ALL'
@@ -380,10 +457,9 @@ function renderCrew() {
   const adminOptions = (selected = '') => `<label class="field">Linked Admin account<select name="userId"><option value="">No linked account</option>${state.users.filter(user => user.role === 'ADMIN' && user.active).map(user => `<option value="${escapeHTML(user.id)}" ${user.id === selected ? 'selected' : ''}>${escapeHTML(user.display_name || user.username)}</option>`).join('')}</select></label>`;
   $('#crewView').innerHTML = `<div class="page-head"><div><p class="eyebrow">Staffing management</p><h1>On-call crew</h1><p class="muted">Maintain crew profiles and link Admin accounts so each person can manage their own availability.</p></div><span class="status-chip">${state.crew.length} crew profiles</span></div>
     <section class="crew-create-panel"><div class="panel-heading"><div><p class="eyebrow">Crew directory</p><h2>Add a crew member</h2><p class="muted">An Admin link enables self-service schedule updates. Each Admin account can be linked to one crew profile.</p></div></div><form id="crewCreateForm" class="event-create" enctype="multipart/form-data"><div class="field"><label>Name</label><input name="name" required placeholder="Full name"></div><div class="field"><label>Role or specialty</label><input name="role" placeholder="Audio technician"></div><div class="field"><label>Phone</label><input name="phone" type="tel" placeholder="Optional contact number"></div>${adminOptions()}${photoInput}<button class="button button-primary">Add crew member</button></form></section>
-    <div class="crew-directory-heading"><div><h2>Crew directory</h2><p class="muted">Edit profile details, account link, and assignment eligibility.</p></div></div><div class="crew-admin-list">${state.crew.map(person => {
+    <div class="crew-directory-heading"><div><h2>Crew directory</h2><p class="muted">Select Edit on a profile to change details, account link, or assignment eligibility.</p></div></div><div class="crew-admin-list">${state.crew.map(person => {
       const photo = crewPhotoSrc(person.photo_url);
-      return `<article class="crew-admin-card"><div class="crew-admin-profile">${photo ? `<img src="${escapeHTML(photo)}" alt="${escapeHTML(person.name)}">` : '<span class="crew-avatar">AV</span>'}<div><h2>${escapeHTML(person.name)}</h2><span class="crew-profile-subtitle">${escapeHTML(person.role || 'Crew member')}${person.phone ? ` · ${escapeHTML(person.phone)}` : ''}</span><div class="crew-badges"><span class="status-chip ${person.active ? 'good' : 'warn'}">${person.active ? 'Active' : 'Inactive'}</span><span class="status-chip ${person.user_id ? 'good' : 'warn'}">${person.user_id ? 'Admin linked' : 'No login linked'}</span></div></div></div>
-        <form class="crew-edit-form" data-crew-id="${escapeHTML(person.id)}" enctype="multipart/form-data"><label class="field">Name<input name="name" value="${escapeHTML(person.name)}" required></label><label class="field">Role<input name="role" value="${escapeHTML(person.role)}"></label><label class="field">Phone<input name="phone" value="${escapeHTML(person.phone)}"></label>${adminOptions(person.user_id || '')}${photoInput}${photo ? '<label class="toggle-label"><input name="removePhoto" type="checkbox" value="true"> Remove current photo</label>' : ''}<label class="toggle-label"><input name="active" type="checkbox" ${person.active ? 'checked' : ''}> Active for new event assignments</label><button class="button button-primary" type="submit">Save profile</button></form></article>`;
+      return `<article class="crew-admin-card" data-crew-id="${escapeHTML(person.id)}" data-editing="false"><div class="crew-admin-profile">${photo ? `<img src="${escapeHTML(photo)}" alt="${escapeHTML(person.name)}">` : '<span class="crew-avatar">AV</span>'}<div><h2>${escapeHTML(person.name)}</h2><div class="crew-profile-meta">${escapeHTML(person.role || 'Crew member')}${person.phone ? ` · ${escapeHTML(person.phone)}` : ''}</div><div class="crew-badges"><span class="status-chip ${person.active ? 'good' : 'warn'}">${person.active ? 'Active' : 'Inactive'}</span><span class="status-chip ${person.user_id ? 'good' : 'warn'}">${person.user_id ? 'Admin linked' : 'No login linked'}</span></div></div></div><div class="crew-admin-actions"><button class="button button-quiet" data-edit-crew="${escapeHTML(person.id)}" type="button">Edit</button></div><form class="crew-edit-form" data-crew-id="${escapeHTML(person.id)}" enctype="multipart/form-data"><label class="field">Name<input name="name" value="${escapeHTML(person.name)}" required></label><label class="field">Role<input name="role" value="${escapeHTML(person.role)}"></label><label class="field">Phone<input name="phone" value="${escapeHTML(person.phone)}"></label>${adminOptions(person.user_id || '')}${photoInput}${photo ? '<label class="toggle-label"><input name="removePhoto" type="checkbox" value="true"> Remove current photo</label>' : ''}<label class="toggle-label"><input name="active" type="checkbox" ${person.active ? 'checked' : ''}> Active for new event assignments</label><div class="crew-edit-actions"><button class="button button-quiet" data-cancel-edit type="button">Cancel</button><button class="button button-primary" type="submit">Save profile</button></div></form></article>`;
     }).join('') || '<div class="empty-state">No crew members yet.</div>'}</div>`;
 }
 
@@ -487,22 +563,29 @@ async function loadAllEquipmentForSort() {
   } catch (error) { notify(error.message); }
 }
 
+async function fetchAllQRGalleryItems() {
+  const collected = [];
+  const pageSize = 50;
+  let offset = 0;
+  let total = 0;
+  while (true) {
+    const res = await api(`/api/qr/gallery?limit=${pageSize}&offset=${offset}`);
+    const items = Array.isArray(res) ? res : (res.qrGallery || []);
+    if (!items.length) break;
+    collected.push(...items);
+    const hasMore = typeof res.hasMore === 'boolean' ? res.hasMore : items.length === pageSize;
+    if (typeof res.total === 'number') total = res.total;
+    offset += items.length;
+    if (!hasMore || (total > 0 && offset >= total)) break;
+  }
+  return { items: collected, total: total || collected.length };
+}
+
 async function loadQRGallery() {
   try {
-    const collected = [];
-    let offset = 0;
-    let total = 0;
-    while (true) {
-      const res = await api(`/api/qr/gallery?limit=200&offset=${offset}`);
-      const items = res.qrGallery || res || [];
-      collected.push(...items);
-      total = typeof res.total === 'number' ? res.total : collected.length;
-      if (!res.hasMore) break;
-      offset += items.length || 200;
-      if (offset >= total) break;
-    }
-    state.qrGallery = collected;
-    state.qrGalleryTotal = total || collected.length;
+    const { items, total } = await fetchAllQRGalleryItems();
+    state.qrGallery = items;
+    state.qrGalleryTotal = total;
     if (state.view === 'qrgallery') renderQRGallery();
   } catch (error) { notify(error.message); if (state.view === 'qrgallery') $('#qrgalleryView').innerHTML = `<div class="empty-state"><strong>QR gallery could not be loaded.</strong><p>${escapeHTML(error.message)}</p><button class="button button-primary" data-view="qrgallery" type="button">Try again</button></div>`; }
 }
@@ -547,11 +630,14 @@ function renderQRGallery(filter = '') {
   </div>`;
 }
 
-async function loadEventDetail(eventId) {
+async function loadEventDetail(eventId, { preservePhase = false } = {}) {
   try {
+    const previousPhase = state.phase;
+    const sameEvent = state.currentEventId === eventId;
     state.currentEventId = eventId;
     state.eventDetail = await api(`/api/events/${encodeURIComponent(eventId)}`);
-    state.phase = state.eventDetail.event.completed || state.eventDetail.event.status === 'COMPLETED' ? 'post' : 'pre';
+    const isCompleted = state.eventDetail.event.completed || state.eventDetail.event.status === 'COMPLETED';
+    state.phase = isCompleted ? 'post' : (preservePhase && sameEvent ? previousPhase : 'pre');
     renderEventDetail();
   } catch (error) {
     notify(error.message);
@@ -564,40 +650,33 @@ function renderEvents() {
   const statusOptions = state.showHistory ? ['COMPLETED'] : ['DRAFT', 'UPCOMING', 'IN_PROGRESS', 'CANCELLED'];
   target.innerHTML = `
     <div class="page-head"><div><p class="eyebrow">Show operations / 01</p><h1>Events</h1></div><div class="page-date">${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</div></div>
-    <section class="dashboard-summary"><article><span>Upcoming</span><strong>${state.dashboard?.upcomingEvents ?? '--'}</strong></article><article><span>In progress</span><strong>${state.dashboard?.inProgressEvents ?? '?'}</strong></article><article><span>Incomplete checklists</span><strong>${state.dashboard?.incompleteChecklists ?? '?'}</strong></article><article><span>Equipment issues</span><strong>${state.dashboard?.equipmentIssues ?? '?'}</strong></article><article><span>Unassigned events</span><strong>${state.dashboard?.unassignedEvents ?? '?'}</strong></article></section>
+    <section class="dashboard-summary"><article><span class="dashboard-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><span>Upcoming</span><strong>${state.dashboard?.upcomingEvents ?? '—'}</strong></article><article><span class="dashboard-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span><span>In progress</span><strong>${state.dashboard?.inProgressEvents ?? '—'}</strong></article><article><span class="dashboard-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span><span>Incomplete checklists</span><strong>${state.dashboard?.incompleteChecklists ?? '—'}</strong></article><article><span class="dashboard-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z"/><path d="m3 7 9 4 9-4M12 11v10"/></svg></span><span>Equipment issues</span><strong>${state.dashboard?.equipmentIssues ?? '—'}</strong></article><article><span class="dashboard-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><span>Unassigned events</span><strong>${state.dashboard?.unassignedEvents ?? '—'}</strong></article></section>
     ${!state.showHistory && state.user?.role === 'SUPER_ADMIN' ? `
     <details class="event-create-disclosure"><summary>Create event</summary><form id="eventCreateForm" class="event-create">
-      <div class="field"><label for="eventName">Event name</label><input id="eventName" name="name" maxlength="160" placeholder="e.g. North Hall Gala" required></div>
-      <div class="field"><label for="eventDate">Event date</label><input id="eventDate" name="date" type="date" value="${localDateValue()}" required></div>
-      <div class="field"><label>Client Organizer (optional)</label><input name="organizer" maxlength="160"></div>
-      <div class="field"><label>Function Room</label><input name="functionRoom" maxlength="160" required></div>
-      <div class="field"><label>Package Type</label><input name="clientPackage" maxlength="160" required></div>
-      <div class="field"><label>AV Lead / Technical in Charge</label><input name="avLead" maxlength="160" required></div>
-      <div class="field"><label>Number of On-call Crew</label><input name="onCallCount" type="number" min="0" value="0" required></div>
+      <div class="field"><label for="eventName">Event name</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><input id="eventName" name="name" maxlength="160" placeholder="e.g. North Hall Gala" required></div></div>
+      <div class="field"><label for="eventDate">Event date</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><input id="eventDate" name="date" type="date" value="${localDateValue()}" required></div></div>
+      <div class="field"><label>Client Organizer (optional)</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><input name="organizer" maxlength="160"></div></div>
+      <div class="field"><label>Function Room</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.235 19.5C14.911 20.697 12 20.394 12 16c0-2.243.885-4.303 2.34-5.833C14.037 9.109 16.128 8 12 8c-4.128 0-2.037 1.109-.34 2.167C11.115 11.697 12 13.757 12 16c0 4.394-2.911 4.697-5.235 3.5M18 13a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg><input name="functionRoom" maxlength="160" required></div></div>
+      <div class="field"><label>Package Type</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><input name="clientPackage" maxlength="160" required></div></div>
+      <div class="field"><label>AV Lead / Technical in Charge</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><input name="avLead" maxlength="160" required></div></div>
+      <div class="field"><label>Number of On-call Crew</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><input name="onCallCount" type="number" min="0" value="0" required></div></div>
       <fieldset class="crew-picker"><legend>Assigned Crew Members</legend><p class="muted">Select every crew member assigned to this event.</p>${renderCrewPicker()}</fieldset>
-      <div class="field"><label>Setup Time</label><input name="setupTime" type="time" required></div>
-      <div class="field"><label>Event Start Time</label><input name="eventStartTime" type="time" required></div>
-      <div class="field"><label>Event End Time</label><input name="eventEndTime" type="time" required></div>
-      <div class="field"><label>Equipment Scan Personnel</label><select name="scanPersonnelId"><option value="">Unassigned</option>${state.users.filter(u=>u.role==='ADMIN'&&u.active).map(u=>`<option value="${escapeHTML(u.id)}">${escapeHTML(u.display_name)}</option>`).join('')}</select></div>
-      <div class="field"><label>Initial Status</label><select name="status"><option value="UPCOMING">Upcoming</option><option value="DRAFT">Draft</option></select></div>
+      <div class="field"><label>Setup Time</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><input name="setupTime" type="time" required></div></div>
+      <div class="field"><label>Event Start Time</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><input name="eventStartTime" type="time" required></div></div>
+      <div class="field"><label>Event End Time</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><input name="eventEndTime" type="time" required></div></div>
+      <div class="field"><label>Equipment Scan Personnel</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><select name="scanPersonnelId"><option value="">Unassigned</option>${state.users.filter(u=>u.role==='ADMIN'&&u.active).map(u=>`<option value="${escapeHTML(u.id)}">${escapeHTML(u.display_name)}</option>`).join('')}</select></div></div>
+      <div class="field"><label>Initial Status</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><select name="status"><option value="UPCOMING">Upcoming</option><option value="DRAFT">Draft</option></select></div></div>
       <button class="button button-primary" type="submit">+ Create event</button>
     </form></details>` : ''}
     <div class="event-list-toolbar"><div class="event-mode-switch" role="group" aria-label="Event list"><button class="button ${state.showHistory ? '' : 'button-primary'}" data-event-mode="upcoming" aria-pressed="${!state.showHistory}" type="button">Current &amp; upcoming</button><button class="button ${state.showHistory ? 'button-primary' : ''}" data-event-mode="history" aria-pressed="${state.showHistory}" type="button">Event history</button></div><span class="muted">Showing ${state.events.length} of ${state.eventsTotal} events</span></div>
-    ${state.events.length ? "" : `<div class="empty-state"><strong>${state.showHistory ? 'No completed events yet.' : 'No upcoming events yet.'}</strong><p>${state.showHistory ? 'Completed event records will appear here.' : 'Scheduled events and their details will appear here.'}</p></div>`}
-    <form id="eventFilterForm" class="event-filter-form"><label class="field"><span>Search events</span><input name="q" value="${escapeHTML(state.eventFilters.q || '')}" placeholder="Name, organizer, room"></label><label class="field"><span>From</span><input name="dateFrom" type="date" value="${escapeHTML(state.eventFilters.dateFrom || '')}"></label><label class="field"><span>To</span><input name="dateTo" type="date" value="${escapeHTML(state.eventFilters.dateTo || '')}"></label><label class="field"><span>Room</span><input name="room" value="${escapeHTML(state.eventFilters.room || '')}" placeholder="Any room"></label><label class="field"><span>Status</span><select name="status"><option value="">Any status</option>${statusOptions.map(status=>`<option value="${status}" ${state.eventFilters.status===status?'selected':''}>${status.replaceAll('_',' ')}</option>`).join('')}</select></label>${state.user?.role==='SUPER_ADMIN'?`<label class="field"><span>Crew member</span><select name="crewId"><option value="">Any crew member</option>${state.crew.filter(person=>person.active).map(person=>`<option value="${escapeHTML(person.id)}" ${state.eventFilters.crewId===person.id?'selected':''}>${escapeHTML(person.name)}</option>`).join('')}</select></label><label class="field"><span>Scan personnel</span><select name="scanPersonnelId"><option value="">Anyone</option>${state.users.filter(user=>user.role==='ADMIN'&&user.active).map(user=>`<option value="${escapeHTML(user.id)}" ${state.eventFilters.scanPersonnelId===user.id?'selected':''}>${escapeHTML(user.display_name)}</option>`).join('')}</select></label>`:''}<button class="button button-primary" type="submit">Filter</button><button class="button" data-clear-event-filters type="button">Clear</button></form>
-    <div class="event-grid">
-      ${ (state.showCompletedOnly ? state.events.filter(e => e.kit_count > 0 && e.post_count >= e.kit_count) : state.events).map((event) => `
+    <form id="eventFilterForm" class="event-filter-form"><label class="field"><span>Search events</span><input name="q" value="${escapeHTML(state.eventFilters.q || '')}" placeholder="Name, organizer, room"></label><label class="field"><span>From</span><input name="dateFrom" type="date" value="${escapeHTML(state.eventFilters.dateFrom || '')}"></label><label class="field"><span>To</span><input name="dateTo" type="date" value="${escapeHTML(state.eventFilters.dateTo || '')}"></label><label class="field"><span>Room</span><input name="room" value="${escapeHTML(state.eventFilters.room || '')}" placeholder="Any room"></label><label class="field"><span>Status</span><select name="status"><option value="">Any status</option>${statusOptions.map(status=>`<option value="${status}" ${state.eventFilters.status===status?'selected':''}>${status.replaceAll('_',' ')}</option>`).join('')}</select></label>${state.user?.role==='SUPER_ADMIN'?`<label class="field"><span>Crew member</span><select name="crewId"><option value="">Any crew member</option>${state.crew.filter(person=>person.active).map(person=>`<option value="${escapeHTML(person.id)}" ${state.eventFilters.crewId===person.id?'selected':''}>${escapeHTML(person.name)}</option>`).join('')}</select></label><label class="field"><span>Scan personnel</span><select name="scanPersonnelId"><option value="">Anyone</option>${state.users.filter(user=>user.role==='ADMIN'&&user.active).map(user=>`<option value="${escapeHTML(user.id)}" ${state.eventFilters.scanPersonnelId===user.id?'selected':''}>${escapeHTML(user.display_name)}</option>`).join('')}</select></label>`:''}<div class="event-filter-actions"><button class="button button-primary" type="submit">Filter</button><button class="button" data-clear-event-filters type="button">Clear</button></div></form>
+    ${state.events.length ? `<div class="event-grid">
+      ${state.events.map((event) => `
         <button class="event-card" data-open-event="${escapeHTML(event.id)}" type="button">
-          <div class="event-card-top"><div><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))}</p><h2>${escapeHTML(event.name)}</h2></div><span class="status-chip ${event.status==='COMPLETED'?'good':event.status==='CANCELLED'?'warn':''}">${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</span></div>
-          <div class="event-stats"><span><b>${event.pre_count}/${event.kit_count}</b>Units deployed</span><span><b>${event.post_count}/${event.pre_count}</b>Units returned</span><span><b>${escapeHTML(event.assigned_crew_names || 'Unassigned')}</b>Crew</span></div>
-        </button>`).join('')}</div>`;
-  if (state.user?.role === 'SUPER_ADMIN') target.querySelector('#eventFilterForm')?.remove();
+          <div class="event-card-top"><div class="event-card-lead"><span class="event-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><div><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))}</p><h2>${escapeHTML(event.name)}</h2></div></div><span class="status-chip ${event.status==='COMPLETED'?'good':event.status==='CANCELLED'?'warn':''}">${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</span></div>
+          <div class="event-stats"><span class="stat"><b>${event.pre_count}/${event.kit_count}</b>Deployed</span><span class="stat"><b>${event.post_count}/${event.pre_count}</b>Returned</span><span class="stat stat-crew"><b>${escapeHTML(event.assigned_crew_names || 'Unassigned')}</b>Crew</span></div>
+        </button>`).join('')}</div>` : `<div class="empty-state"><strong>${state.showHistory ? 'No completed events match.' : 'No upcoming events match.'}</strong><p>${Object.keys(state.eventFilters).length ? 'Try adjusting or clearing your filters.' : state.showHistory ? 'Completed event records will appear here.' : 'Scheduled events and their details will appear here.'}</p></div>`}`;
   if (state.eventsHasMore) target.insertAdjacentHTML('beforeend', '<div class="load-more-wrap"><button class="button" data-load-more-events type="button">Load more events</button></div>');
-}
-
-function kitSelectOptions() {
-  return state.events.filter((event) => event.id !== state.currentEventId)
-    .map((event) => `<option value="${escapeHTML(event.id)}">${escapeHTML(event.name)} / ${escapeHTML(event.event_date)}</option>`).join('');
 }
 
 function renderEventDetail() {
@@ -608,8 +687,9 @@ function renderEventDetail() {
   const issueCount = kit.filter((item) => (state.phase === 'pre' ? item.pre_issue : item.post_issue)).length;
   const missingCount = state.phase === 'post' ? kit.filter((item) => item.pre_scan_id && !item.post_scan_id).length : 0;
   const hasPendingReturn = kit.some(item => item.pre_scan_id && !item.post_scan_id);
-  const categories = [...new Set(state.equipment.map((item) => item.category))].sort();
-  const categoryOptions = categories.map((category) => `<option value="${escapeHTML(category)}">${escapeHTML(category)}</option>`).join('');
+  const pendingItems = kit.filter((item) => state.phase === 'pre' ? !item.pre_scan_id : item.pre_scan_id && !item.post_scan_id);
+  const pendingCount = pendingItems.length;
+  const scanPercent = kit.length ? Math.round((scannedCount / kit.length) * 100) : 0;
   const rows = kit.map((item) => {
     const scanId = state.phase === 'pre' ? item.pre_scan_id : item.post_scan_id;
     const scannedAt = state.phase === 'pre' ? item.pre_scanned_at : item.post_scanned_at;
@@ -619,17 +699,18 @@ function renderEventDetail() {
     const issueScanId = currentIssue ? scanId : item.pre_issue ? item.pre_scan_id : item.post_issue ? item.post_scan_id : null;
     const issueNote = currentIssue ? note : item.pre_issue ? item.pre_note : item.post_note;
     const missing = state.phase === 'post' && item.pre_scan_id && !item.post_scan_id;
-    return `<article class="check-item ${hasIssue ? 'has-issue' : ''}">
-      <div><span class="item-id">${escapeHTML(item.id)}</span><span class="item-name">${escapeHTML(item.name)}</span><span class="muted">${escapeHTML(item.category)}</span></div>
-      <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? (state.phase === 'post' ? '<span class="status-chip good">In Use</span>' : '<span class="status-chip warn">Missing</span>') : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue / ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
+    const statusIcon = hasIssue ? { icon: actionIconPaths.alert, color: 'var(--accent-text)', cls: 'is-issue' } : scanId ? { icon: actionIconPaths.check, color: 'var(--good)', cls: 'is-ok' } : missing ? { icon: actionIconPaths.alert, color: 'var(--warn)', cls: 'is-warn' } : { icon: '<circle cx="12" cy="12" r="5"/>', color: 'var(--muted)', cls: 'is-pending' };
+    return `<article class="check-item ${hasIssue ? 'has-issue' : scanId ? 'is-scanned' : ''}">
+      <div class="check-main"><span class="check-status ${statusIcon.cls}" style="color:${statusIcon.color}"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${statusIcon.icon}</svg></span><div class="check-meta"><span class="item-id">${escapeHTML(item.id)}</span><span class="item-name">${escapeHTML(item.name)}</span><span class="muted">${escapeHTML(item.category)}</span></div></div>
+      <div class="scan-cell"><b>${scanId ? escapeHTML(prettyTime(scannedAt)) : (missing ? '<span class="status-chip warn">Missing</span>' : 'Not scanned')}</b>${hasIssue ? `<span class="status-chip warn">Issue / ${escapeHTML(note || 'Flagged')}</span>` : state.phase === 'post' && item.post_condition ? `<span class="status-chip ${item.post_condition === 'Good' ? 'good' : 'warn'}">${escapeHTML(item.post_condition)}</span>` : ''}</div>
       <div class="scan-cell"><b>${state.phase === 'pre' ? (item.post_scanned_at ? 'Post returned' : 'Post pending') : (item.pre_scanned_at ? `Pre: ${escapeHTML(prettyTime(item.pre_scanned_at))}` : 'No pre scan')}</b>${item.post_condition && state.phase === 'pre' ? escapeHTML(item.post_condition) : ''}</div>
       <div class="check-actions">${issueScanId ? `<button class="button button-small" data-repair="${escapeHTML(item.id)}" data-scan-id="${issueScanId}" data-note="${escapeHTML(issueNote || '')}" type="button">+ Repair</button>` : ''}</div>
     </article>`;
   }).join('');
   const repairRows = repairs.map((repair) => `<div class="repair-row">
-    <div><span class="item-id">${escapeHTML(repair.equipment_id)}</span><strong>${escapeHTML(repair.equipment_name)}</strong></div>
+    <div><span class="item-id"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:12px;height:12px;flex:0 0 12px;stroke-width:1.2;margin-right:6px"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg>${escapeHTML(repair.equipment_id)}</span><strong>${escapeHTML(repair.equipment_name)}</strong></div>
     <div><strong>${escapeHTML(repair.repaired_by)} / ${escapeHTML(prettyTime(repair.repaired_at))}</strong><p>Issue: ${escapeHTML(repair.issue)}</p><p>Work: ${escapeHTML(repair.work_performed)}</p></div>
-    <div><span class="status-chip ${repair.needs_attention ? 'warn' : 'good'}">${repair.needs_attention ? 'Needs attention' : 'Resolved'}</span></div>
+    <div><span class="status-chip ${repair.needs_attention ? 'warn' : 'good'}"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${repair.needs_attention ? actionIconPaths.alert : actionIconPaths.check}</svg>${repair.needs_attention ? 'Needs attention' : 'Resolved'}</span></div>
   </div>`).join('');
   const lastScan = scans.find((scan) => scan.phase === state.phase);
   const canScan = state.user?.role === 'SUPER_ADMIN' || (state.user?.role === 'ADMIN' && event.scan_personnel_id === state.user.id);
@@ -642,18 +723,19 @@ function renderEventDetail() {
 
   $('#eventsView').innerHTML = `
     <div class="page-head event-detail-head">
-      <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span><b>Organizer:</b> ${escapeHTML(event.organizer || 'N/A')}</span><span><b>AV Lead:</b> ${escapeHTML(event.av_lead || 'N/A')}</span><span><b>On-call crew:</b> ${Number(event.on_call_count || 0)}</span><span><b>Assigned crew members:</b> ${escapeHTML(assignedCrewNames)}</span><span><b>Package:</b> ${escapeHTML(event.client_package || 'N/A')}</span><span><b>Room:</b> ${escapeHTML(event.function_room || 'N/A')}</span><span><b>Setup:</b> ${escapeHTML(event.setup_time || 'N/A')} / <b>Start:</b> ${escapeHTML(event.event_start_time || 'N/A')}</span></div></div>
-      <div class="event-toolbar">${state.showHistory ? (canManage ? `<button class="button button-dark" data-print-event type="button">Print Event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a>` : '') : canManage ? `<button class="button" data-edit-event type="button">Edit event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>` : ''}</div>
+      <div><button class="button back-button" data-back-events data-history="${state.showHistory}" type="button">All events</button><p class="eyebrow">${escapeHTML(prettyDate(event.event_date))} / Event kit</p><h1>${escapeHTML(event.name)}</h1><div class="event-meta"><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><b>Organizer:</b> ${escapeHTML(event.organizer || 'N/A')}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><b>AV Lead:</b> ${escapeHTML(event.av_lead || 'N/A')}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><b>On-call crew:</b> ${Number(event.on_call_count || 0)}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><b>Assigned crew:</b> ${escapeHTML(assignedCrewNames)}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><b>Package:</b> ${escapeHTML(event.client_package || 'N/A')}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.235 19.5C14.911 20.697 12 20.394 12 16c0-2.243.885-4.303 2.34-5.833C14.037 9.109 16.128 8 12 8c-4.128 0-2.037 1.109-.34 2.167C11.115 11.697 12 13.757 12 16c0 4.394-2.911 4.697-5.235 3.5M18 13a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg><b>Room:</b> ${escapeHTML(event.function_room || 'N/A')}</span><span class="meta-item"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><b>Setup:</b> ${escapeHTML(event.setup_time || 'N/A')} / <b>Start:</b> ${escapeHTML(event.event_start_time || 'N/A')} / <b>End:</b> ${escapeHTML(event.event_end_time || 'N/A')}</span></div></div>
+      <div class="event-toolbar">${state.showHistory ? (canManage ? `<button class="button button-dark" data-print-event type="button">Print Event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a>` : '') : canManage ? `${['COMPLETED', 'CANCELLED'].includes(event.status) ? '' : '<button class="button button-primary" data-manage-kit type="button">Add kit</button>'}<button class="button" data-edit-event type="button">Edit event</button><button class="button" data-print-event type="button">Print Event</button><a class="button" href="/api/events/${encodeURIComponent(event.id)}/export.csv">Download event CSV</a><button class="button button-danger" data-delete-event type="button">Delete event</button>` : ''}</div>
     </div>
     ${canManage ? `<form id="eventStatusForm" class="event-status-form"><div class="event-current-status"><span>Current status</span><strong>${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</strong></div><label class="field"><span>Change status</span><select name="status">${['DRAFT','UPCOMING','IN_PROGRESS','COMPLETED','CANCELLED'].map(status => `<option value="${status}" ${event.status===status?'selected':''}>${status.replaceAll('_',' ')}</option>`).join('')}</select></label><button class="button button-primary" type="submit">Update status</button></form>` : `<p class="event-status-line">Status: ${escapeHTML((event.status || 'UPCOMING').replaceAll('_',' '))}</p>`}
-    <p class="event-timing"><strong>Schedule:</strong> Setup ${escapeHTML(event.setup_time || 'N/A')} / Start ${escapeHTML(event.event_start_time || 'N/A')} / End ${escapeHTML(event.event_end_time || 'N/A')}</p>
-    <div class="event-summary"><div class="summary-item"><strong>${kit.filter((item) => item.pre_scan_id).length}/${kit.length}</strong><span>Units deployed</span></div><div class="summary-item"><strong>${kit.filter((item) => item.post_scan_id).length}/${kit.filter((item) => item.pre_scan_id).length}</strong><span>Units returned</span></div><div class="summary-item"><strong>${repairs.length}</strong><span>Repairs logged</span></div></div>
+    <div class="event-summary"><div class="summary-item"><span class="summary-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z"/><path d="m3 7 9 4 9-4M12 11v10"/></svg></span><strong>${kit.filter((item) => item.pre_scan_id).length}/${kit.length}</strong><span>Units deployed</span></div><div class="summary-item"><span class="summary-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span><strong>${kit.filter((item) => item.post_scan_id).length}/${kit.filter((item) => item.pre_scan_id).length}</strong><span>Units returned</span></div><div class="summary-item"><span class="summary-icon"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span><strong>${repairs.length}</strong><span>Repairs logged</span></div></div>
     ${discrepancySection}
-    ${canManage && !state.showHistory ? `<details class="kit-builder"><summary>Manage event equipment checklist</summary><form id="kitForm" class="kit-controls"><label class="field"><span>Add equipment by</span><select id="kitMode" name="mode"><option value="all">All active equipment</option><option value="categories">Category</option><option value="ids">Equipment IDs</option><option value="copy">Copy another event</option></select></label><div data-mode-field="categories" hidden><label class="field"><span>Category</span><select name="category">${categoryOptions}</select></label></div><div data-mode-field="ids" hidden><label class="field"><span>Equipment IDs</span><input name="ids" placeholder="AUD-001, MIC-002"></label></div><div data-mode-field="copy" hidden><label class="field"><span>Copy checklist from</span><select name="sourceEventId">${kitSelectOptions()}</select></label></div><button class="button button-primary" type="submit">Add to checklist</button></form></details>` : ''}
     <div class="checklist-toolbar"><div class="phase-switch" role="group" aria-label="Checklist phase">${event.completed || event.status === 'COMPLETED' ? `<button class="phase-button active" data-phase="post" aria-pressed="true" type="button">POST / Load out</button>` : `<button class="phase-button ${state.phase === 'pre' ? 'active' : ''}" data-phase="pre" aria-pressed="${state.phase === 'pre'}" type="button">PRE / Load in</button><button class="phase-button ${state.phase === 'post' ? 'active' : ''}" data-phase="post" aria-pressed="${state.phase === 'post'}" type="button">POST / Load out</button>`}</div><span class="phase-count">${scannedCount} scanned / ${issueCount} flagged${missingCount ? ` / ${missingCount} missing` : ''}</span>${canScan && !state.showHistory && !event.completed && event.status !== 'COMPLETED' ? `<button class="button button-small" data-undo-scan type="button" ${lastScan ? '' : 'disabled'}>Undo last scan</button>` : ''}</div>
-    ${state.showHistory || !canScan || ((event.completed || event.status === 'COMPLETED') && (state.phase !== 'post' || !hasPendingReturn)) ? '' : `    <form id="scanForm" class="scan-panel">
-      <button id="cameraButton" class="button button-primary camera-scan-button" type="button">Scan QR with camera</button>
-      <details class="manual-scan"><summary>Use a scanner or enter an equipment ID</summary><div class="field"><label for="scanId">Equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001" required><button class="button" type="submit">Record scan</button></div></div></details>
+    ${state.showHistory || !canScan || ((event.completed || event.status === 'COMPLETED') && (state.phase !== 'post' || !hasPendingReturn)) ? '' : `
+    <div class="scan-progress"><span class="scan-progress-label">${state.phase === 'pre' ? 'Deployed' : 'Returned'}</span><span class="scan-progress-count">${scannedCount} / ${kit.length}</span><div class="scan-progress-bar"><div class="scan-progress-fill" style="width:${scanPercent}%"></div></div><span class="scan-progress-status">${missingCount ? `<span class="status-chip warn">${missingCount} not returned</span>` : scanPercent === 100 && kit.length > 0 ? '<span class="status-chip good">All scanned</span>' : 'In progress'}</span></div>
+    ${missingCount && state.phase === 'post' ? `<div class="scan-alert"><strong>Not returned:</strong> ${pendingItems.map((item) => `<span class="scan-alert-item">${escapeHTML(item.id)} · ${escapeHTML(item.name)}</span>`).join(' ')}</div>` : ''}
+    <form id="scanForm" class="scan-panel" novalidate>
+      <button id="cameraButton" class="button button-primary camera-scan-button" type="button"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="5" height="5"/><rect x="16" y="3" width="5" height="5"/><rect x="3" y="16" width="5" height="5"/><rect x="16" y="16" width="5" height="5"/><rect x="9" y="9" width="6" height="6"/></svg> Scan QR with camera</button>
+      <details class="manual-scan"><summary>Use a scanner or enter an equipment ID</summary><div class="field"><label for="scanId">Equipment ID</label><div class="scan-id"><input id="scanId" name="equipmentId" autocomplete="off" autocapitalize="characters" placeholder="AUD-001"><button class="button" type="submit">Record scan</button></div></div></details>
       <div class="scan-options">
         <label class="toggle-label"><input id="scanIssue" type="checkbox"> Flag issue</label>
         <div class="field scan-note" id="scanNoteWrap" hidden><label for="scanNote">Issue note</label><textarea id="scanNote" placeholder="What should the next person know?"></textarea></div>
@@ -661,8 +743,8 @@ function renderEventDetail() {
       </div>
       <p class="mobile-scan-help">Use the camera to scan each QR label. The camera stays open for the next item. You can also use a USB/Bluetooth scanner or enter an ID.</p>
     </form>`}
-    <div class="checklist">${rows}</div>
-    <details class="scan-history"><summary>Scan activity and operator attribution</summary><div class="scan-history-list">${scans.map(scan => `<article><time>${escapeHTML(prettyTime(scan.scanned_at))}</time><span class="status-chip">${escapeHTML(scan.phase.toUpperCase())}</span><strong>${escapeHTML(scan.equipment_id)} / ${escapeHTML(scan.equipment_name || '')}</strong><span>${escapeHTML(scan.scanned_by || 'Unknown operator')}${scan.issue ? ` / Issue: ${escapeHTML(scan.note || 'Flagged')}` : ''}</span></article>`).join('') || '<p class="muted">No scans have been recorded.</p>'}</div></details>
+    ${pendingCount && canScan && !state.showHistory ? `<div class="pending-scan-list"><h3>Pending ${state.phase === 'pre' ? 'deployment' : 'return'}</h3><div class="pending-scan-grid">${pendingItems.map((item) => `<article class="pending-scan-item"><span class="item-id">${escapeHTML(item.id)}</span><span class="item-name">${escapeHTML(item.name)}</span><span class="item-category">${escapeHTML(item.category)}</span><button class="button button-small button-dark" data-quick-scan="${escapeHTML(item.id)}" type="button">Scan</button></article>`).join('')}</div></div>` : ''}
+    <div class="checklist">${rows || '<div class="empty-state"><strong>No items in this kit yet.</strong><p>Add equipment using the Add kit button or scan an item to begin the checklist.</p></div>'}</div>
     <section class="repair-list"><div class="page-head"><div><p class="eyebrow">Event record</p><h2>Repair log</h2></div></div>${repairRows || '<p class="muted">No repairs recorded for this event.</p>'}</section>`;
 }
 
@@ -681,11 +763,11 @@ function renderEquipment(filter = state.equipmentSearch) {
     <div class="inventory-layout">
       <form id="equipmentForm" class="register-form" enctype="multipart/form-data">
         <h2>Add equipment</h2>
-        <div class="field"><label for="equipmentName">Name</label><input id="equipmentName" name="name" maxlength="120" placeholder="Wireless microphone" required></div>
-        <div class="field"><label for="equipmentCategory">Category</label><select id="equipmentCategory" name="category" required><option value="">Choose category</option>${state.categories.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join('')}</select></div>
-        <div class="field"><label for="equipmentSerial">Serial number</label><input id="equipmentSerial" name="serialNumber" maxlength="120" placeholder="Optional"></div>
-        <div class="field"><label for="equipmentAssetTag">Asset tag</label><input id="equipmentAssetTag" name="assetTag" maxlength="120" placeholder="Optional"></div>
-        <div class="field"><label for="equipmentQuantity">Quantity</label><input id="equipmentQuantity" name="quantity" type="number" min="1" max="500" value="1" required></div>
+        <div class="field"><label for="equipmentName">Name</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><input id="equipmentName" name="name" maxlength="120" placeholder="Wireless microphone" required></div></div>
+        <div class="field"><label for="equipmentCategory">Category</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><select id="equipmentCategory" name="category" required><option value="">Choose category</option>${state.categories.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join('')}</select></div></div>
+        <div class="field"><label for="equipmentSerial">Serial number</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;flex:0 0 14px;stroke-width:1.2"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg><input id="equipmentSerial" name="serialNumber" maxlength="120" placeholder="Optional"></div></div>
+        <div class="field"><label for="equipmentAssetTag">Asset tag</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;flex:0 0 14px;stroke-width:1.2"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg><input id="equipmentAssetTag" name="assetTag" maxlength="120" placeholder="Optional"></div></div>
+        <div class="field"><label for="equipmentQuantity">Quantity</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;flex:0 0 14px;stroke-width:1.2"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg><input id="equipmentQuantity" name="quantity" type="number" min="1" max="500" value="1" required></div></div>
         <div class="field"><label for="equipmentImage">Equipment image</label><div class="file-upload"><label class="file-upload-button" for="equipmentImage">Choose image</label><span id="equipmentImageFileName" class="file-upload-name" aria-live="polite">No image selected</span><input id="equipmentImage" class="file-upload-input" name="image" type="file" accept="image/png,image/jpeg,image/webp"></div><span class="muted">PNG, JPEG or WebP / max 5 MB</span></div>
         <button class="button button-primary" type="submit">+ Add to register</button>
       </form>
@@ -694,9 +776,8 @@ function renderEquipment(filter = state.equipmentSearch) {
           .filter(Boolean).map(escapeHTML).join(' / ');
         const condition = item.inventory_condition?.split(':')[0];
         const needsAttention = item.status && !['In Use', 'Available'].includes(item.status);
-        return `<article class="equipment-row"><div class="equipment-image">${item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" loading="lazy">` : '<span>AV</span>'}</div><span class="item-id">${escapeHTML(item.id)}<small class="asset-tag-label">${escapeHTML(item.asset_tag || '')}</small></span><div class="equipment-description"><strong>${escapeHTML(item.name)}</strong><span>${facts}</span></div><span class="category">${escapeHTML(item.category)}</span><div class="last-used"><span>Last used: ${escapeHTML(item.last_event_name || 'Never')}</span>${item.status ? `<span class="status-chip ${needsAttention ? 'warn' : 'good'}">${escapeHTML(item.status)}</span>` : ''}${condition ? `<span class="inventory-condition" title="${escapeHTML(item.inventory_condition)}">${escapeHTML(condition)}</span>` : ''}</div><div class="row-actions"><button class="button button-small" data-history="${escapeHTML(item.id)}" type="button">History</button><button class="button button-small" data-edit-equipment="${escapeHTML(item.id)}" type="button">Edit</button><button class="button button-small button-danger" data-delete-equipment="${escapeHTML(item.id)}" type="button">Delete</button></div></article>`;
+        return `<article class="equipment-row"><div class="equipment-image">${item.image_filename ? `<img src="/media/${escapeHTML(item.image_filename)}" alt="${escapeHTML(item.name)}" loading="lazy">` : '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'}</div><span class="item-id"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:12px;height:12px;flex:0 0 12px;stroke-width:1.3;margin-right:6px"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg>${escapeHTML(item.id)}<small class="asset-tag-label">${escapeHTML(item.asset_tag || '')}</small></span><div class="equipment-description"><strong>${escapeHTML(item.name)}</strong><span>${facts}</span></div><span class="category">${escapeHTML(item.category)}</span><div class="last-used"><span>Last used: ${escapeHTML(item.last_event_name || 'Never')}</span>${item.status ? `<span class="status-chip ${needsAttention ? 'warn' : 'good'}">${escapeHTML(item.status)}</span>` : ''}${condition ? `<span class="inventory-condition" title="${escapeHTML(item.inventory_condition)}">${escapeHTML(condition)}</span>` : ''}</div><div class="row-actions">${item.status === 'Lost' && state.user?.role === 'SUPER_ADMIN' ? `<button class="button button-small button-primary" data-restore-equipment="${escapeHTML(item.id)}" type="button">Restore</button>` : ''}<button class="button button-small" data-history="${escapeHTML(item.id)}" type="button">History</button><button class="button button-small" data-edit-equipment="${escapeHTML(item.id)}" type="button">Edit</button><button class="button button-small button-danger" data-delete-equipment="${escapeHTML(item.id)}" type="button">Delete</button></div></article>`;
       }).join('') || `<div class="empty-state"><strong>${state.equipmentSearch ? 'No matching equipment.' : 'No equipment registered yet.'}</strong><p>${state.equipmentSearch ? 'Try another search.' : 'Equipment added to the register will appear here.'}</p></div>`}</div>${state.equipmentHasMore ? '<div class="load-more-wrap"><button class="button" data-load-more-equipment type="button">Load more equipment</button></div>' : ''}</div>
-    </div>
     </div>`;
 }
 
@@ -724,6 +805,31 @@ function openCategoryDialog() {
   $('#newCategoryName').focus();
 }
 
+async function openKitBuilderDialog() {
+  const currentEvent = state.eventDetail?.event;
+  if (!currentEvent) return;
+  try {
+    const [categories, activeRes, historyRes] = await Promise.all([
+      state.categories.length ? Promise.resolve(state.categories) : api('/api/categories'),
+      api('/api/events?limit=100&offset=0'),
+      api('/api/events?completed=1&limit=100&offset=0')
+    ]);
+    state.categories = categories;
+    const otherEvents = [...(activeRes.events || []), ...(historyRes.events || [])]
+      .filter((entry, index, list) => entry.id !== currentEvent.id && list.findIndex((other) => other.id === entry.id) === index)
+      .sort((left, right) => right.event_date.localeCompare(left.event_date));
+    openDialog(`<div class="modal-content"><div class="modal-head"><div><p class="eyebrow">Event kit / ${escapeHTML(currentEvent.name)}</p><h2>Add equipment to kit</h2></div><button class="icon-button" data-close-modal aria-label="Close">&times;</button></div>
+      <form id="kitBuilderForm" class="modal-form">
+        <div class="field"><label for="kitMode">Add method</label><select id="kitMode" name="mode"><option value="categories">By category</option><option value="ids">Specific equipment IDs</option><option value="copy">Copy from another event</option><option value="all">All active equipment</option></select></div>
+        <fieldset class="crew-picker" data-kit-panel="categories"><legend>Select categories</legend>${categories.length ? `<div class="crew-picker-list">${categories.map((category) => `<label class="crew-option"><input type="checkbox" name="categories" value="${escapeHTML(category)}"><span><strong>${escapeHTML(category)}</strong></span></label>`).join('')}</div>` : '<p class="muted">No categories available yet. Create one from the Equipment view.</p>'}</fieldset>
+        <div class="field" data-kit-panel="ids" hidden><label for="kitIdsInput">Equipment IDs</label><textarea id="kitIdsInput" name="ids" placeholder="AUD-001, AUD-002, LIG-001"></textarea><span class="muted">Separate IDs with commas, spaces, or new lines.</span></div>
+        <div class="field" data-kit-panel="copy" hidden><label for="kitSourceEvent">Source event</label><select id="kitSourceEvent" name="sourceEventId"><option value="">Choose an event</option>${otherEvents.map((entry) => `<option value="${escapeHTML(entry.id)}">${escapeHTML(prettyDate(entry.event_date))} / ${escapeHTML(entry.name)} (${entry.kit_count || 0} items)</option>`).join('')}</select></div>
+        <p class="muted" data-kit-panel="all" hidden>Every non-archived equipment item currently in the register will be added to this event kit. Items already in the kit are skipped.</p>
+        <div class="modal-actions"><button class="button" data-close-modal type="button">Cancel</button><button class="button button-primary" type="submit">Add to kit</button></div>
+      </form></div>`);
+  } catch (error) { notify(error.message); }
+}
+
 async function openEquipmentHistory(id) {
   try {
     const data = await api(`/api/equipment/${encodeURIComponent(id)}/history`);
@@ -742,9 +848,21 @@ function openRepairForm(itemId, sourceScanId, note) {
   $('#repairBy').focus();
 }
 
+function isAlreadyScannedInPhase(equipmentId, phase = state.phase) {
+  const id = equipmentId.trim().toUpperCase();
+  return Boolean(state.eventDetail?.kit?.some((item) => item.id === id && (phase === 'pre' ? item.pre_scan_id : item.post_scan_id)));
+}
+
 async function submitScan(id) {
   const equipmentId = id.trim().toUpperCase();
   if (!equipmentId || !state.currentEventId) return;
+  const phaseLabel = state.phase === 'pre' ? 'PRE load-in' : 'POST load-out';
+  if (isAlreadyScannedInPhase(equipmentId, state.phase)) {
+    const message = `${equipmentId} is already scanned for ${phaseLabel}.`;
+    if ($('#cameraMessage')) $('#cameraMessage').textContent = message;
+    notify(message, 'error');
+    return false;
+  }
   try {
     const idempotencyKey = `${state.currentEventId}:${equipmentId}:${state.phase}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const scan = await api(`/api/events/${encodeURIComponent(state.currentEventId)}/scans`, {
@@ -757,14 +875,21 @@ async function submitScan(id) {
         idempotencyKey
       }
     });
-    $('#scanId').value = '';
+    if ($('#scanId')) $('#scanId').value = '';
     if ($('#scanIssue')) $('#scanIssue').checked = false;
     if ($('#scanNote')) $('#scanNote').value = '';
     if ($('#scanNoteWrap')) $('#scanNoteWrap').hidden = true;
-    notify(`${scan.equipment_id} recorded at ${prettyTime(scan.scanned_at)}`);
-    await loadEventDetail(state.currentEventId);
+    const successMessage = `${scan.equipment_id} recorded at ${prettyTime(scan.scanned_at)}`;
+    if ($('#cameraMessage')) $('#cameraMessage').textContent = `✓ ${successMessage}`;
+    notify(successMessage);
+    await loadEventDetail(state.currentEventId, { preservePhase: true });
     if (!state.cameraStream) $('#scanId')?.focus();
-  } catch (error) { notify(error.message); }
+    return true;
+  } catch (error) {
+    if ($('#cameraMessage')) $('#cameraMessage').textContent = error.message;
+    notify(error.message, 'error');
+    return false;
+  }
 }
 
 async function startCamera() {
@@ -773,6 +898,7 @@ async function startCamera() {
   try {
     state.cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
     $('#cameraVideo').srcObject = state.cameraStream;
+    if ($('#cameraMessage')) $('#cameraMessage').textContent = `Align the QR code inside the square (${state.phase === 'pre' ? 'PRE load-in' : 'POST load-out'}).`;
     await $('#cameraVideo').play();
     dialog.showModal();
     scanCameraFrame();
@@ -781,7 +907,7 @@ async function startCamera() {
 
 async function scanCameraFrame() {
   if (!state.cameraStream) return;
-  if (state.cameraSubmitting) {
+  if (state.cameraSubmitting || Date.now() < state.cameraCooldownUntil) {
     state.cameraFrame = requestAnimationFrame(scanCameraFrame);
     return;
   }
@@ -806,16 +932,27 @@ async function scanCameraFrame() {
     }
   } catch { /* Continue looking for the next frame. */ }
   if (code) {
+    const normalizedCode = code.trim().toUpperCase();
     state.cameraClearFrames = 0;
-    if (code !== state.cameraBlockedCode) {
-      state.cameraBlockedCode = code;
-      state.cameraSubmitting = true;
-      try { await submitScan(code); }
-      finally { state.cameraSubmitting = false; }
+    if (normalizedCode !== state.cameraBlockedCode) {
+      state.cameraBlockedCode = normalizedCode;
+      if (isAlreadyScannedInPhase(normalizedCode, state.phase)) {
+        const message = `${normalizedCode} is already scanned for ${state.phase === 'pre' ? 'PRE load-in' : 'POST load-out'}.`;
+        if ($('#cameraMessage')) $('#cameraMessage').textContent = message;
+        notify(message, 'error');
+        state.cameraCooldownUntil = Date.now() + 1200;
+      } else {
+        state.cameraSubmitting = true;
+        try { await submitScan(normalizedCode); }
+        finally {
+          state.cameraSubmitting = false;
+          state.cameraCooldownUntil = Date.now() + 1500;
+        }
+      }
     }
   } else {
     state.cameraClearFrames += 1;
-    if (state.cameraClearFrames >= 4) state.cameraBlockedCode = null;
+    if (state.cameraClearFrames >= 6) state.cameraBlockedCode = null;
   }
   state.cameraFrame = requestAnimationFrame(scanCameraFrame);
 }
@@ -828,22 +965,26 @@ function stopCamera() {
   state.cameraSubmitting = false;
   state.cameraBlockedCode = null;
   state.cameraClearFrames = 0;
+  state.cameraCooldownUntil = 0;
   if ($('#cameraDialog').open) $('#cameraDialog').close();
 }
 
 $('#cameraDialog')?.addEventListener('close', stopCamera);
 
-function printLabels() {
+async function printLabels() {
   if (!window.qrcode) return notify('QR label library did not load. Check the server has internet access.');
-  const items = state.equipment.filter((item) => !item.archived);
-  const labels = items.map((item) => {
-    const qr = window.qrcode(0, 'M');
-    qr.addData(item.id);
-    qr.make();
-    return `<div class="print-label">${qr.createSvgTag(4, 0)}<div><strong>${escapeHTML(item.name)}</strong><span>${escapeHTML(item.id)}<br>${escapeHTML(item.category)}</span></div></div>`;
-  }).join('');
-  $('#printArea').innerHTML = `<div class="print-sheet">${labels}</div>`;
-  window.print();
+  try {
+    const { items } = await fetchAllQRGalleryItems();
+    if (!items.length) return notify('There are no active equipment labels to print.');
+    const labels = items.map((item) => {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(item.id);
+      qr.make();
+      return `<div class="print-label">${qr.createSvgTag(4, 0)}<div><strong>${escapeHTML(item.name)}</strong><span>${escapeHTML(item.id)}<br>${escapeHTML(item.category)}</span></div></div>`;
+    }).join('');
+    $('#printArea').innerHTML = `<div class="print-sheet">${labels}</div>`;
+    window.print();
+  } catch (error) { notify(error.message); }
 }
 
 function printEvent() {
@@ -918,6 +1059,16 @@ document.addEventListener('click', async (event) => {
     try { await api(`/api/admin/crew/${encodeURIComponent(target.dataset.deleteCrew)}`, { method: 'DELETE' }); await loadCrew(); } catch (error) { notify(error.message); }
     return;
   }
+  if (target.dataset.editCrew) {
+    const card = target.closest('.crew-admin-card');
+    if (card) card.dataset.editing = 'true';
+    return;
+  }
+  if (target.dataset.cancelEdit) {
+    const card = target.closest('.crew-admin-card');
+    if (card) card.dataset.editing = 'false';
+    return;
+  }
   if (target.dataset.deleteAvailabilityRule || target.dataset.deleteAvailabilityOverride) {
     const kind = target.dataset.deleteAvailabilityRule ? 'rules' : 'overrides';
     const id = target.dataset.deleteAvailabilityRule || target.dataset.deleteAvailabilityOverride;
@@ -954,25 +1105,55 @@ document.addEventListener('click', async (event) => {
   if (target.hasAttribute('data-open-event')) { if ($('#modalDialog').open) $('#modalDialog').close(); state.currentEventId = target.dataset.openEvent; writeRoute(); return loadEventDetail(target.dataset.openEvent); }
   if (target.hasAttribute('data-back-events')) { state.currentEventId = null; state.eventDetail = null; state.showHistory = target.dataset.history === 'true'; writeRoute(); return renderEvents(); }
   if (target.dataset.phase) { state.phase = target.dataset.phase; return renderEventDetail(); }
+  if (target.hasAttribute('data-quick-scan')) {
+    const equipmentId = target.dataset.quickScan;
+    const eventId = state.currentEventId;
+    const button = target;
+    const originalText = button.textContent;
+    button.textContent = 'Scanning…';
+    button.disabled = true;
+    try {
+      await submitScan(equipmentId);
+    } catch (error) {
+      notify(error.message);
+      if (state.currentEventId === eventId && button.isConnected) {
+        button.textContent = originalText;
+        button.disabled = false;
+      }
+    }
+    return;
+  }
+  if (target.hasAttribute('data-manage-kit')) return openKitBuilderDialog();
   if (target.hasAttribute('data-repair')) return openRepairForm(target.dataset.repair, target.dataset.scanId, target.dataset.note);
   if (target.hasAttribute('data-history')) return openEquipmentHistory(target.dataset.history);
   if (target.hasAttribute('data-edit-equipment')) {
     const item = state.equipment.find((entry) => entry.id === target.dataset.editEquipment);
+    if (!item) return notify('Equipment item could not be found.');
     return openDialog(`
       <div class="modal-content">
         <div class="modal-head"><div><p class="eyebrow">Asset register</p><h2>Edit equipment</h2><span class="item-id">${escapeHTML(item.id)}</span></div><button class="icon-button" data-close-modal aria-label="Close">&times;</button></div>
         <form id="editEquipmentForm" class="modal-form" enctype="multipart/form-data">
           <input type="hidden" name="id" value="${escapeHTML(item.id)}">
-          <div class="field"><label for="editName">Name</label><input id="editName" name="name" value="${escapeHTML(item.name)}" required></div>
-          <div class="field"><label for="editCategory">Category</label><input id="editCategory" name="category" value="${escapeHTML(item.category)}" required></div>
-          <div class="field"><label for="editSerial">Serial number</label><input id="editSerial" name="serialNumber" maxlength="120" value="${escapeHTML(item.serial_number || '')}"></div>
-          <div class="field"><label for="editAssetTag">Asset tag</label><input id="editAssetTag" name="assetTag" maxlength="120" value="${escapeHTML(item.asset_tag || '')}"></div>
+          <div class="field"><label for="editName">Name</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2V21"/><path d="M16 17a5 5 0 0 0-10 0M12 7v4"/></svg><input id="editName" name="name" value="${escapeHTML(item.name)}" required></div></div>
+          <div class="field"><label for="editCategory">Category</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><path d="M3 9h18M3 15h18M9 21V9l9-6 9 6v12"/></svg><input id="editCategory" name="category" value="${escapeHTML(item.category)}" required></div></div>
+          <div class="field"><label for="editSerial">Serial number</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;flex:0 0 14px;stroke-width:1.2"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg><input id="editSerial" name="serialNumber" maxlength="120" value="${escapeHTML(item.serial_number || '')}"></div></div>
+          <div class="field"><label for="editAssetTag">Asset tag</label><div class="field-icon-wrap"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:14px;flex:0 0 14px;stroke-width:1.2"><line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><line x1="5" y1="4" x2="19" y2="4"/><line x1="5" y1="20" x2="19" y2="20"/></svg><input id="editAssetTag" name="assetTag" maxlength="120" value="${escapeHTML(item.asset_tag || '')}"></div></div>
           ${item.image_filename ? `<img class="edit-equipment-image" src="/media/${escapeHTML(item.image_filename)}" alt="Current ${escapeHTML(item.name)} image">` : ''}
           <div class="field"><label for="editImage">${item.image_filename ? 'Replace image' : 'Equipment image'}</label><div class="file-upload"><label class="file-upload-button" for="editImage">${item.image_filename ? 'Replace image' : 'Choose image'}</label><span id="editImageFileName" class="file-upload-name" aria-live="polite">No new image selected</span><input id="editImage" class="file-upload-input" name="image" type="file" accept="image/png,image/jpeg,image/webp"></div><span class="muted">PNG, JPEG or WebP / max 5 MB</span></div>
           ${item.image_filename ? '<label class="toggle-label"><input name="removeImage" type="checkbox" value="true"> Remove current image</label>' : ''}
           <div class="modal-actions"><button class="button" data-close-modal type="button">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
         </form>
       </div>`);
+  }
+  if (target.hasAttribute('data-restore-equipment')) {
+    const id = target.dataset.restoreEquipment;
+    if (!confirm(`Restore ${id} from Lost back to Available?`)) return;
+    try {
+      await api(`/api/equipment/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+      await loadEquipment();
+      notify(`${id} restored to Available.`);
+    } catch (error) { notify(error.message, 'error'); }
+    return;
   }
   if (target.hasAttribute('data-delete-equipment')) {
     const id = target.dataset.deleteEquipment;
@@ -982,8 +1163,6 @@ document.addEventListener('click', async (event) => {
   if (target.hasAttribute('data-edit-event')) {
     const event = state.eventDetail.event;
     openEventEditDialog(event);
-    return;
-    openDialog(`<div class="modal-content"><div class="modal-head"><div><p class="eyebrow">Edit event</p><h2>${escapeHTML(event.name)}</h2></div><button class="icon-button" data-close-modal aria-label="Close">&times;</button></div><form id="eventEditForm" class="modal-form"><div class="field"><label for="editEventName">Event name</label><input id="editEventName" name="name" value="${escapeHTML(event.name)}" required></div><div class="field"><label for="editEventDate">Event date</label><input id="editEventDate" name="date" type="date" value="${escapeHTML(event.event_date)}" required></div><div class="field"><label for="editOnCallNames">On-call person names</label><input id="editOnCallNames" name="onCallNames" value="${escapeHTML(event.on_call_names || '')}"></div><div class="field"><label for="editOnCallCount">On-call persons (count)</label><input id="editOnCallCount" name="onCallCount" type="number" min="0" value="${Number(event.on_call_count || 0)}"></div><div class="field"><label for="editClientPackage">Client package</label><input id="editClientPackage" name="clientPackage" value="${escapeHTML(event.client_package || '')}"></div><div class="field"><label for="editFunctionRoom">Function room used</label><input id="editFunctionRoom" name="functionRoom" value="${escapeHTML(event.function_room || '')}"></div><div class="modal-actions"><button class="button" data-close-modal type="button">Cancel</button><button class="button button-primary" type="submit">Save</button></div></form></div>`);
     return;
   }
   if (target.hasAttribute('data-toggle-history')) { state.showHistory = !state.showHistory; return loadEvents(state.showHistory); }
@@ -996,10 +1175,10 @@ document.addEventListener('click', async (event) => {
   }
   if (target.hasAttribute('data-delete-event')) {
     if (!confirm('Delete this event and its scans, kit, and repair log? This cannot be undone.')) return;
-    try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}`, { method: 'DELETE' }); state.currentEventId = null; await loadEvents(); } catch (error) { notify(error.message); }
+    try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}`, { method: 'DELETE' }); state.currentEventId = null; state.eventDetail = null; writeRoute(); await loadEvents(state.showHistory); notify('Event deleted.'); } catch (error) { notify(error.message); }
   }
   if (target.hasAttribute('data-undo-scan')) {
-    try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}/scans/latest?phase=${state.phase}`, { method: 'DELETE' }); await loadEventDetail(state.currentEventId); notify('Latest scan undone.'); } catch (error) { notify(error.message); }
+    try { await api(`/api/events/${encodeURIComponent(state.currentEventId)}/scans/latest?phase=${state.phase}`, { method: 'DELETE' }); await loadEventDetail(state.currentEventId, { preservePhase: true }); notify('Latest scan undone.'); } catch (error) { notify(error.message); }
   }
   if (target.hasAttribute('data-print-labels')) return printLabels();
   if (target.hasAttribute('data-import-excel')) {
@@ -1100,7 +1279,7 @@ document.addEventListener('submit', async (event) => {
     } else if (form.classList.contains('discrepancy-review-form')) {
       const { eventId, equipmentId } = form.dataset;
       await api(`/api/review/discrepancies/${encodeURIComponent(eventId)}/${encodeURIComponent(equipmentId)}`, { method: 'PUT', body: data });
-      if (state.currentEventId === eventId) await loadEventDetail(eventId);
+      if (state.currentEventId === eventId) await loadEventDetail(eventId, { preservePhase: true });
       await loadDiscrepancies();
       notify(`${equipmentId} discrepancy resolved and recorded.`);
     } else if (formId === 'eventFilterForm') {
@@ -1108,7 +1287,7 @@ document.addEventListener('submit', async (event) => {
       await loadEvents(state.showHistory);
     } else if (formId === 'eventStatusForm') {
       await api(`/api/events/${encodeURIComponent(state.currentEventId)}/status`, { method: 'PUT', body: data });
-      await loadEventDetail(state.currentEventId); await loadEvents(state.showHistory); notify('Event status updated.');
+      await loadEventDetail(state.currentEventId, { preservePhase: true }); await loadEvents(state.showHistory); notify('Event status updated.');
     } else if (formId === 'categoryForm') {
       const created = await api('/api/categories', { method: 'POST', body: data });
       state.categories = [...state.categories, created.name].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
@@ -1117,16 +1296,37 @@ document.addEventListener('submit', async (event) => {
       categorySelect.value = created.name;
       $('#modalDialog').close();
       notify('Category added.');
+    } else if (formId === 'kitBuilderForm') {
+      const mode = String(data.mode || 'categories');
+      let payload = { mode };
+      if (mode === 'categories') {
+        const categories = formData.getAll('categories').filter(Boolean);
+        if (!categories.length) throw new Error('Select at least one category.');
+        payload.categories = categories;
+      } else if (mode === 'ids') {
+        const ids = String(data.ids || '').split(/[\s,;]+/).map((value) => value.trim().toUpperCase()).filter(Boolean);
+        if (!ids.length) throw new Error('Enter at least one equipment ID.');
+        payload.ids = ids;
+      } else if (mode === 'copy') {
+        if (!data.sourceEventId) throw new Error('Choose a source event to copy from.');
+        payload.sourceEventId = data.sourceEventId;
+      }
+      const result = await api(`/api/events/${encodeURIComponent(state.currentEventId)}/kit`, { method: 'POST', body: payload });
+      $('#modalDialog').close();
+      await loadEventDetail(state.currentEventId, { preservePhase: true });
+      notify(`${result.added} item${result.added === 1 ? '' : 's'} added to kit (${result.kit_count} total).`);
     } else if (formId === 'eventCreateForm') {
       const created = await api('/api/events', { method: 'POST', body: data });
       form.reset();
+      const dateInput = $('#eventDate');
+      if (dateInput) dateInput.value = localDateValue();
       await loadEvents();
       await loadEventDetail(created.id);
     } else if (formId === 'eventEditForm') {
       await api(`/api/events/${encodeURIComponent(state.currentEventId)}`, { method: 'PUT', body: data });
       $('#modalDialog').close();
-      await loadEventDetail(state.currentEventId);
-      await loadEvents();
+      await loadEventDetail(state.currentEventId, { preservePhase: true });
+      await loadEvents(state.showHistory);
       notify('Event updated.');
     } else if (formId === 'equipmentImportForm') {
       const equipmentData = new FormData(form);
@@ -1149,16 +1349,16 @@ document.addEventListener('submit', async (event) => {
       $('#modalDialog').close();
       await Promise.all([loadEquipment(), loadQRGallery()]);
       notify('Equipment updated.');
-    } else if (formId === 'kitForm') {
-      const mode = data.mode;
-      const body = mode === 'categories' ? { mode, categories: [data.category] }
-        : mode === 'ids' ? { mode, ids: data.ids.split(/[\s,;]+/).filter(Boolean) }
-          : mode === 'copy' ? { mode, sourceEventId: data.sourceEventId } : { mode };
-      const result = await api(`/api/events/${encodeURIComponent(state.currentEventId)}/kit`, { method: 'POST', body });
-      await loadEventDetail(state.currentEventId);
-      notify(`${result.added} item${result.added === 1 ? '' : 's'} added to kit.`);
     } else if (formId === 'scanForm') {
-      await submitScan(data.equipmentId);
+      const equipmentId = String(data.equipmentId || '').trim();
+      if (!equipmentId) {
+        const manual = form.querySelector('.manual-scan');
+        if (manual) manual.open = true;
+        $('#scanId')?.focus();
+        notify('Enter an equipment ID or use the camera to scan.');
+        return;
+      }
+      await submitScan(equipmentId);
     } else if (formId === 'repairForm') {
       await api(`/api/events/${encodeURIComponent(state.currentEventId)}/repairs`, { method: 'POST', body: {
         equipmentId: state.repairSource.itemId,
@@ -1169,7 +1369,7 @@ document.addEventListener('submit', async (event) => {
         needsAttention: $('#needsAttention').checked
       } });
       $('#modalDialog').close();
-      await loadEventDetail(state.currentEventId);
+      await loadEventDetail(state.currentEventId, { preservePhase: true });
       notify('Repair record saved.');
     }
   } catch (error) {
@@ -1204,19 +1404,42 @@ document.addEventListener('input', (event) => {
   }
   if (event.target.id === 'equipmentSearch') {
     const value = event.target.value;
+    state.equipmentSearch = value;
     const cursor = event.target.selectionStart ?? value.length;
     renderEquipment(value);
     const search = $('#equipmentSearch');
     search.focus();
     search.setSelectionRange(cursor, cursor);
-  }
-  if (event.target.id === 'qrGallerySearch') {
-    return renderQRGallery(event.target.value);
+    clearTimeout(state.equipmentSearchTimer);
+    state.equipmentSearchTimer = setTimeout(async () => {
+      if (state.view !== 'equipment') return;
+      try {
+        const query = new URLSearchParams({ limit: '50', offset: '0', ...(state.equipmentSearch ? { search: state.equipmentSearch } : {}) });
+        const equipRes = await api(`/api/equipment?${query}`);
+        state.equipment = equipRes.equipment || equipRes;
+        state.equipmentTotal = equipRes.total ?? state.equipment.length;
+        state.equipmentHasMore = Boolean(equipRes.hasMore);
+        if (state.view === 'equipment') {
+          const activeSearch = $('#equipmentSearch');
+          const pos = activeSearch?.selectionStart ?? state.equipmentSearch.length;
+          renderEquipment(state.equipmentSearch);
+          const nextSearch = $('#equipmentSearch');
+          if (nextSearch) { nextSearch.focus(); nextSearch.setSelectionRange(pos, pos); }
+        }
+      } catch (error) { notify(error.message); }
+    }, 220);
+    return;
   }
   if (event.target.id === 'scanIssue') $('#scanNoteWrap').hidden = !event.target.checked;
 });
 
 document.addEventListener('change', (event) => {
+  if (event.target.id === 'kitMode') {
+    const form = event.target.form;
+    const mode = event.target.value;
+    if (form) $$('[data-kit-panel]', form).forEach((panel) => { panel.hidden = panel.dataset.kitPanel !== mode; });
+    return;
+  }
   if (event.target.id === 'availabilityCrewFilter') {
     state.availabilityCrewFilter = event.target.value;
     filterAvailabilityRoster();
@@ -1227,12 +1450,19 @@ document.addEventListener('change', (event) => {
     return loadAvailabilityCandidates(event.target.value);
   }
   if (event.target.matches('[data-assignment-choice]')) {
-    const row = event.target.closest('.candidate-row');
-    const override = row?.querySelector('.candidate-override');
+    const row = event.target.closest('.av-candidate-row');
+    const override = row?.querySelector('.av-override');
     const reason = override?.querySelector('input');
     const needed = event.target.checked && event.target.dataset.availabilityStatus !== 'AVAILABLE';
+    if (row) row.classList.toggle('is-assigned', event.target.checked);
     if (override) override.hidden = !needed;
     if (reason) reason.required = needed;
+    const form = event.target.form;
+    const countLabel = form?.querySelector('#availabilityAssignedCount');
+    if (countLabel) {
+      const selectedCount = form.querySelectorAll('[data-assignment-choice]:checked').length;
+      countLabel.innerHTML = `${avIcon('users')} ${selectedCount} currently selected`;
+    }
     return;
   }
   if (event.target.matches('.discrepancy-review-form select[name="resolution"]')) {
@@ -1257,11 +1487,11 @@ document.addEventListener('change', (event) => {
     state.equipmentSort = event.target.value;
     return loadAllEquipmentForSort();
   }
-  if (event.target.id === 'kitMode') {
-    $$('[data-mode-field]').forEach((field) => { field.hidden = field.dataset.modeField !== event.target.value; });
-  }
 });
 
+$('#modalDialog')?.addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) event.currentTarget.close();
+});
 window.addEventListener('popstate', restoreRouteFromLocation);
 window.addEventListener('hashchange', restoreRouteFromLocation);
 window.addEventListener('beforeprint', () => { $('#appShell').hidden = true; });

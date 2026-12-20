@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182322">
-  <title>Marquis | AV inventory</title>
+  <title>Marquis | AV Control</title>
   <link rel="icon" type="image/png" href="/marquis_logo_transparent_gold.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,9 +45,9 @@
         <button class="nav-button" data-view="crew" data-role="SUPER_ADMIN"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Crew</span></button>
         <button class="nav-button" data-view="users" data-role="SUPER_ADMIN"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><span>Access</span></button>
       </nav>
-      <button id="notificationsButton" class="button button-quiet utility-button" type="button" aria-label="Notifications"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg><span class="utility-label">Notifications</span><span id="notificationBadge" class="notification-badge" hidden>0</span></button>
+      <button id="notificationsButton" class="button button-quiet utility-button" type="button" aria-label="Notifications" title="Notifications"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg><span class="utility-label">Notifications</span><span id="notificationBadge" class="notification-badge" hidden>0</span></button>
       <button class="icon-button theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button>
-      <button id="logoutButton" class="button button-quiet logout-button utility-button" type="button" aria-label="Sign out"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span class="utility-label">Sign out</span></button>
+      <button id="logoutButton" class="button button-quiet logout-button utility-button" type="button" aria-label="Sign out" title="Sign out"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg><span class="utility-label">Sign out</span></button>
     </header>
 
     <main id="mainContent" class="main-content" tabindex="-1">
@@ -66,8 +66,19 @@
   <dialog id="modalDialog" class="modal-dialog"></dialog>
   <dialog id="cameraDialog" class="camera-dialog">
     <div class="camera-head"><strong>Scan equipment QR</strong><button class="icon-button" data-close-camera aria-label="Close camera">&times;</button></div>
-    <video id="cameraVideo" playsinline muted></video>
-    <p id="cameraMessage" class="muted">Point the camera at an equipment label.</p>
+    <div class="camera-viewport">
+      <video id="cameraVideo" playsinline muted></video>
+      <div class="camera-guide" aria-hidden="true">
+        <span class="camera-guide-box">
+          <span class="camera-corner camera-corner-tl"></span>
+          <span class="camera-corner camera-corner-tr"></span>
+          <span class="camera-corner camera-corner-bl"></span>
+          <span class="camera-corner camera-corner-br"></span>
+          <span class="camera-guide-line"></span>
+        </span>
+      </div>
+    </div>
+    <p id="cameraMessage" class="muted">Align the QR code inside the square frame.</p>
   </dialog>
   <div id="printArea" aria-hidden="true"></div>
 </body>
